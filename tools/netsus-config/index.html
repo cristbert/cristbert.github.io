@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#111722">
   <meta name="robots" content="noindex">
   <link rel="stylesheet" href="styles.css?v=5">
-  <link rel="stylesheet" href="panel.css?v=2">
+  <link rel="stylesheet" href="panel.css?v=3">
 </head>
 <body>
   <header class="app-header">
@@ -34,7 +34,8 @@
         app y un cliente modificado puede invocarla. Para lo que deba estar realmente cerrado, el
         corte va en la RPC o en la policy RLS.</p>
         <p class="detail-note">En release los dispositivos consultan la configuración como máximo
-        cada 12 h, así que un cambio publicado tarda en llegar a todo el mundo.</p>
+        cada 12 h, así que un cambio publicado tarda en llegar a todo el mundo. Vale igual para
+        Android y para iOS.</p>
       </div>
 
       <section class="detail-card" id="statusCard">
@@ -51,6 +52,17 @@
         </div>
       </section>
 
+      <!-- Plataforma: cada pestaña edita su propio juego de parámetros -->
+      <section class="detail-card panel-platform">
+        <h2>Plataforma</h2>
+        <div class="panel-tabs" id="platformTabs" role="tablist"></div>
+        <p class="detail-note" id="platformNote"></p>
+        <p class="detail-note">Las pestañas «Solo Android» / «Solo iOS», las pestañas de la barra
+        inferior, las etiquetas de la lista y el interruptor del feed solo funcionan en builds
+        publicadas a partir del 2026-11 (Android &gt; 659; iOS con Firebase). Las versiones ya
+        instaladas solo leen lo de «Todas».</p>
+      </section>
+
       <!-- Flag global, que no es un override de UI -->
       <section class="detail-card">
         <h2>Interruptores generales</h2>
@@ -58,13 +70,20 @@
           <input type="checkbox" id="postsFeedDisabled">
           <span>
             <strong>Apagar el feed de publicaciones</strong>
-            <em class="detail-note">posts_feed_disabled</em>
+            <em class="detail-note">Quita la pestaña Publicaciones de la barra inferior.
+              <code id="postsFeedNote">posts_feed_disabled</code></em>
           </span>
+        </label>
+        <label class="panel-ann-field panel-store-url">
+          <span>Enlace de la App Store (botón «Actualizar» de los avisos en iOS)</span>
+          <input type="text" id="iosStoreUrl" placeholder="https://apps.apple.com/app/id0000000000">
+          <em class="detail-note">Vacío = en iOS ese botón abre la búsqueda de Mesgot en la App
+            Store. Común a las tres pestañas. <code>ios_app_store_url</code></em>
         </label>
       </section>
 
       <!-- Carteles y avisos -->
-      <section class="detail-card">
+      <section class="detail-card" id="announcementCard">
         <div class="panel-status-row">
           <div>
             <h2>Carteles y avisos</h2>
@@ -99,12 +118,14 @@
 
       <section class="detail-card">
         <h2>JSON que se va a publicar</h2>
-        <p class="detail-note">Vista previa de <code>ui_overrides</code>. Solo viajan las
-        excepciones: lo que no aparece se comporta como en la app tal cual está.</p>
+        <p class="detail-note">Vista previa de <code id="previewName">ui_overrides</code>. Solo
+        viajan las excepciones: lo que no aparece se comporta como en la app tal cual está.</p>
         <pre class="panel-preview" id="preview">{}</pre>
-        <h2 style="margin-top:18px">Avisos</h2>
-        <p class="detail-note">Vista previa de <code>announcements</code>.</p>
-        <pre class="panel-preview" id="announcementJson">[]</pre>
+        <div id="announcementPreviewBlock">
+          <h2 style="margin-top:18px">Avisos</h2>
+          <p class="detail-note">Vista previa de <code id="announcementPreviewName">announcements</code>.</p>
+          <pre class="panel-preview" id="announcementJson">[]</pre>
+        </div>
       </section>
 
       <div class="panel-publish-bar">
@@ -117,6 +138,6 @@
   <script src="vendor/supabase/supabase.min.js"></script>
   <script src="src/supabase-client.js?v=1"></script>
   <script src="src/announcement-preview.js?v=1"></script>
-  <script src="src/panel.js?v=2" defer></script>
+  <script src="src/panel.js?v=3" defer></script>
 </body>
 </html>

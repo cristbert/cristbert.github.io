@@ -1,8 +1,12 @@
 /*
  * Panel de configuración remota de Netsus.
  *
- * Lee y publica los parámetros `ui_overrides`, `posts_feed_disabled` y `announcements` de
- * Firebase Remote Config a través de la edge function `admin-remote-config`.
+ * Lee y publica los parámetros de Firebase Remote Config a través de la edge function
+ * `admin-remote-config`, para las dos plataformas a la vez.
+ *
+ * Cada pestaña de plataforma edita su propio juego de parámetros (ver PLATFORMS). Las apps leen
+ * los comunes y los suyos y los combinan: un botón oculto en "Todas" o en su plataforma queda
+ * oculto, y el feed se apaga si cualquiera de los dos interruptores lo apaga.
  *
  * El panel NO habla con Google directamente: las credenciales de servicio con permiso de
  * escritura no pueden vivir en un navegador. La edge function las guarda y valida que quien
@@ -16,6 +20,47 @@
 
   const sb = window.NetsusSupabase;
 
+  /**
+   * Parámetros de cada pestaña. `announcements` (sin sufijo) es de Android porque sus rangos son
+   * versionCode de Play; en "Todas" no hay avisos, porque un número de versión no significa lo
+   * mismo en las dos tiendas.
+   */
+  const PLATFORMS = {
+    all: {
+      label: "Todas",
+      overrides: "ui_overrides",
+      feed: "posts_feed_disabled",
+      announcements: null
+    },
+    android: {
+      label: "Solo Android",
+      overrides: "ui_overrides_android",
+      feed: "posts_feed_disabled_android",
+      announcements: "announcements",
+      versionLabel: "versionCode de Play"
+    },
+    ios: {
+      label: "Solo iOS",
+      overrides: "ui_overrides_ios",
+      feed: "posts_feed_disabled_ios",
+      announcements: "announcements_ios",
+      versionLabel: "número de build de iOS (CFBundleVersion)"
+    }
+  };
+  const PLATFORM_KEYS = Object.keys(PLATFORMS);
+
+  function emptyPlatformState() {
+    return {
+      overrides: {},
+      feedDisabled: false,
+      announcements: [],
+      previousOverridesJson: null,
+      previousAnnouncementsJson: null,
+      previousFeed: null,
+      obsolete: []
+    };
+  }
+
   const els = {
     gate: document.getElementById("gate"),
     content: document.getElementById("content"),
@@ -24,6 +69,11 @@
     statusText: document.getElementById("statusText"),
     rollbackButton: document.getElementById("rollbackButton"),
     postsFeedDisabled: document.getElementById("postsFeedDisabled"),
+    postsFeedNote: document.getElementById("postsFeedNote"),
+    platformTabs: document.getElementById("platformTabs"),
+    platformNote: document.getElementById("platformNote"),
+    announcementCard: document.getElementById("announcementCard"),
+    iosStoreUrl: document.getElementById("iosStoreUrl"),
     obsoleteCard: document.getElementById("obsoleteCard"),
     obsoleteList: document.getElementById("obsoleteList"),
     cleanObsoleteButton: document.getElementById("cleanObsoleteButton"),
@@ -33,6 +83,9 @@
     announcementJson: document.getElementById("announcementJson"),
     addAnnouncementButton: document.getElementById("addAnnouncementButton"),
     preview: document.getElementById("preview"),
+    previewName: document.getElementById("previewName"),
+    announcementPreviewName: document.getElementById("announcementPreviewName"),
+    announcementPreviewBlock: document.getElementById("announcementPreviewBlock"),
     publishButton: document.getElementById("publishButton"),
     publishMessage: document.getElementById("publishMessage")
   };
@@ -43,20 +96,26 @@
     /** ETag de la plantilla leída. Se manda al publicar para no pisar cambios ajenos. */
     etag: null,
     version: null,
-    /** Overrides en edición: { id: {hidden, label_es, label_en} } */
-    overrides: {},
-    /** Copia de lo último publicado, para el rollback. */
-    previousJson: null,
-    previousAnnouncementsJson: null,
-    obsolete: [],
-    /** Avisos en edición, en el orden en que se publicarán. */
-    announcements: [],
+    /** Pestaña de plataforma visible. */
+    platform: "all",
+    /**
+     * Estado en edición por plataforma: overrides { id: {hidden, label_es, label_en} },
+     * interruptor del feed, avisos, y la copia de lo último publicado para el rollback.
+     */
+    platforms: { all: emptyPlatformState(), android: emptyPlatformState(), ios: emptyPlatformState() },
+    iosStoreUrl: "",
+    previousIosStoreUrl: null,
     /** Idioma y tema con los que se dibuja la vista previa. No se publican. */
     previewLanguage: "es",
     previewDark: true
   };
 
   const preview = window.NetsusAnnouncementPreview;
+
+  /** Estado de la pestaña de plataforma visible. */
+  function P() {
+    return state.platforms[state.platform];
+  }
 
   // -------------------------------------------------------------------------
   // Utilidades
@@ -137,40 +196,56 @@
     state.version = data.version;
 
     const params = data.parameters || {};
-    const rawOverrides = params.ui_overrides?.defaultValue?.value ?? "{}";
-    state.previousJson = rawOverrides;
-
-    let parsed = {};
-    try {
-      parsed = JSON.parse(rawOverrides) || {};
-    } catch (error) {
-      // La app también cae a {} ante un JSON roto, así que el panel muestra lo mismo que ve
-      // la app en lugar de fingir que el texto inválido es configuración válida.
-      message("El JSON guardado en Firebase no es válido; se muestra vacío.", "warn");
-      parsed = {};
-    }
-
-    state.overrides = {};
     const knownIds = new Set(state.catalog.map(function (a) { return a.id; }));
-    state.obsolete = [];
+    const broken = [];
+    let activeOverrides = 0;
 
-    Object.keys(parsed).forEach(function (id) {
-      const entry = parsed[id] || {};
-      const label = entry.label;
-      state.overrides[id] = {
-        hidden: entry.hidden === true,
-        label_es: typeof label === "string" ? label : (label?.es ?? ""),
-        label_en: typeof label === "string" ? "" : (label?.en ?? "")
-      };
-      if (!knownIds.has(id)) state.obsolete.push(id);
+    PLATFORM_KEYS.forEach(function (key) {
+      const config = PLATFORMS[key];
+      const target = emptyPlatformState();
+
+      const rawOverrides = params[config.overrides]?.defaultValue?.value ?? "{}";
+      target.previousOverridesJson = rawOverrides;
+      let parsed = {};
+      try {
+        parsed = JSON.parse(rawOverrides) || {};
+      } catch (error) {
+        // La app también cae a {} ante un JSON roto, así que el panel muestra lo mismo que ve
+        // la app en lugar de fingir que el texto inválido es configuración válida.
+        broken.push(config.overrides);
+        parsed = {};
+      }
+      Object.keys(parsed).forEach(function (id) {
+        const entry = parsed[id] || {};
+        const label = entry.label;
+        target.overrides[id] = {
+          hidden: entry.hidden === true,
+          label_es: typeof label === "string" ? label : (label?.es ?? ""),
+          label_en: typeof label === "string" ? "" : (label?.en ?? "")
+        };
+        if (!knownIds.has(id)) target.obsolete.push(id);
+      });
+      activeOverrides += Object.keys(parsed).length;
+
+      const feed = params[config.feed]?.defaultValue?.value;
+      target.previousFeed = feed === undefined ? null : String(feed);
+      target.feedDisabled = feed === "true" || feed === true;
+
+      if (config.announcements) {
+        const rawAnnouncements = params[config.announcements]?.defaultValue?.value ?? "[]";
+        target.previousAnnouncementsJson = rawAnnouncements;
+        target.announcements = parseAnnouncements(rawAnnouncements, config.announcements);
+      }
+      state.platforms[key] = target;
     });
 
-    const feed = params.posts_feed_disabled?.defaultValue?.value;
-    els.postsFeedDisabled.checked = feed === "true" || feed === true;
+    const storeUrl = params.ios_app_store_url?.defaultValue?.value;
+    state.previousIosStoreUrl = storeUrl === undefined ? null : String(storeUrl);
+    state.iosStoreUrl = storeUrl ? String(storeUrl) : "";
 
-    const rawAnnouncements = params.announcements?.defaultValue?.value ?? "[]";
-    state.previousAnnouncementsJson = rawAnnouncements;
-    state.announcements = parseAnnouncements(rawAnnouncements);
+    if (broken.length) {
+      message("JSON no válido en Firebase (" + broken.join(", ") + "); se muestra vacío.", "warn");
+    }
 
     const versionLabel = state.version?.versionNumber
       ? "versión " + state.version.versionNumber
@@ -178,7 +253,7 @@
     const updatedBy = state.version?.updateUser?.email;
     els.statusText.textContent = versionLabel +
       (updatedBy ? " · última publicación de " + updatedBy : "") +
-      " · " + Object.keys(state.overrides).length + " override(s) activos";
+      " · " + activeOverrides + " override(s) activos";
 
     els.rollbackButton.disabled = !state.version?.versionNumber;
   }
@@ -195,12 +270,12 @@
    * Lo desconocido se PRESERVA en `extra`: si una versión futura del APK añade un campo y alguien
    * lo publica a mano, abrir este panel no debe borrárselo.
    */
-  function parseAnnouncements(raw) {
+  function parseAnnouncements(raw, name) {
     let parsed;
     try {
       parsed = JSON.parse(raw);
     } catch (error) {
-      message("El JSON de avisos guardado en Firebase no es válido; se muestra vacío.", "warn");
+      message("El JSON de " + name + " guardado en Firebase no es válido; se muestra vacío.", "warn");
       return [];
     }
     if (!Array.isArray(parsed)) return [];
@@ -283,8 +358,8 @@
     return out;
   }
 
-  function buildAnnouncements() {
-    return state.announcements.map(buildAnnouncement);
+  function buildAnnouncements(platform) {
+    return state.platforms[platform || state.platform].announcements.map(buildAnnouncement);
   }
 
   /**
@@ -337,7 +412,10 @@
   function audienceNote(entry) {
     const min = entry.minVersionCode === "" ? null : parseInt(entry.minVersionCode, 10);
     const max = entry.maxVersionCode === "" ? null : parseInt(entry.maxVersionCode, 10);
-    const current = state.appVersionCode;
+    // La versión actual solo se conoce para Android (sale del build.gradle.kts). En iOS los
+    // números son el CFBundleVersion, que el panel no tiene forma de saber.
+    const current = state.platform === "android" ? state.appVersionCode : null;
+    const unit = PLATFORMS[state.platform].versionLabel || "versión";
 
     let scope;
     if (Number.isInteger(min) && Number.isInteger(max)) {
@@ -350,7 +428,12 @@
       scope = "todas las versiones";
     }
 
-    if (current == null) return "Se muestra a " + scope + ".";
+    if (current == null) {
+      return "Se muestra a " + scope + " (" + unit + ")." +
+        (state.platform === "ios" && (Number.isInteger(min) || Number.isInteger(max))
+          ? " Si la app no puede leer su build, los avisos con rango no se muestran."
+          : "");
+    }
 
     const reachesCurrent =
       (!Number.isInteger(min) || current >= min) && (!Number.isInteger(max) || current <= max);
@@ -373,7 +456,7 @@
 
   function announcementRowHtml(entry, index, allIds) {
     const problems = announcementProblems(entry, allIds);
-    const lastIndex = state.announcements.length - 1;
+    const lastIndex = P().announcements.length - 1;
 
     return "" +
       '<div class="panel-ann" data-index="' + index + '">' +
@@ -440,7 +523,8 @@
                 '<option value="dismiss"' + (entry.actionKind === "dismiss" ? " selected" : "") +
                   ">Solo cerrar</option>" +
                 '<option value="store"' + (entry.actionKind === "store" ? " selected" : "") +
-                  ">Abrir Play Store</option>" +
+                  ">" + (state.platform === "ios" ? "Abrir la App Store" : "Abrir Play Store") +
+                  "</option>" +
                 '<option value="url"' + (entry.actionKind === "url" ? " selected" : "") +
                   ">Abrir un enlace</option>" +
               "</select>" +
@@ -495,12 +579,12 @@
   }
 
   function renderAnnouncements() {
-    els.announcementEmpty.hidden = state.announcements.length > 0;
-    const allIds = state.announcements.map(function (entry) {
+    els.announcementEmpty.hidden = P().announcements.length > 0;
+    const allIds = P().announcements.map(function (entry) {
       return (entry.id || "").trim();
     });
 
-    els.announcementList.innerHTML = state.announcements
+    els.announcementList.innerHTML = P().announcements
       .map(function (entry, index) {
         return announcementRowHtml(entry, index, allIds);
       })
@@ -533,11 +617,11 @@
 
   /** Problemas de TODOS los avisos, para bloquear la publicación antes de llamar al servidor. */
   function allAnnouncementProblems() {
-    const allIds = state.announcements.map(function (entry) {
+    const allIds = P().announcements.map(function (entry) {
       return (entry.id || "").trim();
     });
     const problems = [];
-    state.announcements.forEach(function (entry, index) {
+    P().announcements.forEach(function (entry, index) {
       announcementProblems(entry, allIds).forEach(function (problem) {
         problems.push("Aviso " + (index + 1) + ": " + problem);
       });
@@ -550,10 +634,10 @@
   // -------------------------------------------------------------------------
 
   function entryFor(id) {
-    if (!state.overrides[id]) {
-      state.overrides[id] = { hidden: false, label_es: "", label_en: "" };
+    if (!P().overrides[id]) {
+      P().overrides[id] = { hidden: false, label_es: "", label_en: "" };
     }
-    return state.overrides[id];
+    return P().overrides[id];
   }
 
   function render() {
@@ -571,7 +655,7 @@
 
     els.groups.innerHTML = groups.map(function (group) {
       const rows = group.actions.map(function (action) {
-        const entry = state.overrides[action.id] || {};
+        const entry = P().overrides[action.id] || {};
         const hidden = entry.hidden === true;
         return "" +
           "<div class=\"panel-action" + (hidden ? " is-hidden" : "") + "\" data-id=\"" +
@@ -596,27 +680,58 @@
         "</h2><div class=\"panel-actions\">" + rows + "</div></section>";
     }).join("");
 
+    renderPlatform();
     renderObsolete();
     renderAnnouncements();
     renderPreview();
   }
 
+  /** Pestañas, interruptor del feed y lo que cambia según la plataforma elegida. */
+  function renderPlatform() {
+    els.platformTabs.innerHTML = PLATFORM_KEYS.map(function (key) {
+      const target = state.platforms[key];
+      const count = Object.keys(buildOverrides(key)).length +
+        target.announcements.length + (target.feedDisabled ? 1 : 0);
+      return '<button type="button" class="panel-tab' +
+        (key === state.platform ? " is-active" : "") + '" data-platform="' + key + '">' +
+        escapeHtml(PLATFORMS[key].label) +
+        (count ? ' <span class="panel-tab-count">' + count + "</span>" : "") +
+        "</button>";
+    }).join("");
+
+    const notes = {
+      all: "Lo que marques aquí se aplica en Android y en iOS. Para los avisos elige una " +
+        "plataforma: los números de versión de cada tienda no se parecen.",
+      android: "Se suma a lo de «Todas»: un botón oculto en cualquiera de las dos queda oculto " +
+        "en Android. Desmarcarlo aquí no lo vuelve a mostrar si está oculto en «Todas».",
+      ios: "Se suma a lo de «Todas»: un botón oculto en cualquiera de las dos queda oculto en " +
+        "iPhone y iPad. Requiere una build de iOS con Firebase (ver ios_app/ios/REMOTE_CONFIG_SETUP.md)."
+    };
+    els.platformNote.textContent = notes[state.platform];
+
+    els.postsFeedDisabled.checked = P().feedDisabled;
+    els.postsFeedNote.textContent = PLATFORMS[state.platform].feed;
+    els.announcementCard.hidden = !PLATFORMS[state.platform].announcements;
+    els.iosStoreUrl.value = state.iosStoreUrl;
+  }
+
   function renderObsolete() {
-    if (!state.obsolete.length) {
+    if (!P().obsolete.length) {
       els.obsoleteCard.hidden = true;
       return;
     }
     els.obsoleteCard.hidden = false;
-    els.obsoleteList.innerHTML = state.obsolete.map(function (id) {
+    els.obsoleteList.innerHTML = P().obsolete.map(function (id) {
       return "<li><code>" + escapeHtml(id) + "</code></li>";
     }).join("");
   }
 
   /** Construye el JSON con SOLO las excepciones: una acción sin cambios no se escribe. */
-  function buildOverrides() {
+  function buildOverrides(platform) {
+    const source = state.platforms[platform || state.platform].overrides;
     const result = {};
-    Object.keys(state.overrides).forEach(function (id) {
-      const entry = state.overrides[id];
+    Object.keys(source).forEach(function (id) {
+      const entry = source[id];
       const out = {};
       if (entry.hidden) out.hidden = true;
 
@@ -637,6 +752,10 @@
 
   function renderPreview() {
     els.preview.textContent = JSON.stringify(buildOverrides(), null, 2);
+    els.previewName.textContent = PLATFORMS[state.platform].overrides;
+    const annName = PLATFORMS[state.platform].announcements;
+    els.announcementPreviewBlock.hidden = !annName;
+    if (annName) els.announcementPreviewName.textContent = annName;
   }
 
   // -------------------------------------------------------------------------
@@ -644,6 +763,22 @@
   // -------------------------------------------------------------------------
 
   function wireEvents() {
+    els.platformTabs.addEventListener("click", function (event) {
+      const button = event.target.closest("[data-platform]");
+      if (!button || button.dataset.platform === state.platform) return;
+      state.platform = button.dataset.platform;
+      render();
+    });
+
+    els.postsFeedDisabled.addEventListener("change", function () {
+      P().feedDisabled = els.postsFeedDisabled.checked;
+      renderPlatform();
+    });
+
+    els.iosStoreUrl.addEventListener("input", function () {
+      state.iosStoreUrl = els.iosStoreUrl.value;
+    });
+
     els.groups.addEventListener("change", function (event) {
       const row = event.target.closest("[data-id]");
       if (!row) return;
@@ -652,6 +787,7 @@
       if (role === "hidden") {
         entry.hidden = event.target.checked;
         row.classList.toggle("is-hidden", entry.hidden);
+        renderPlatform();
       } else if (role === "label_es" || role === "label_en") {
         entry[role] = event.target.value;
       }
@@ -673,7 +809,7 @@
     els.announcementList.addEventListener("input", function (event) {
       const row = event.target.closest("[data-index]");
       if (!row) return;
-      const entry = state.announcements[Number(row.dataset.index)];
+      const entry = P().announcements[Number(row.dataset.index)];
       if (!entry) return;
       const role = event.target.dataset.role;
       if (!role || !(role in entry)) return;
@@ -687,7 +823,7 @@
       const row = event.target.closest("[data-index]");
       if (!row) return;
       const index = Number(row.dataset.index);
-      const entry = state.announcements[index];
+      const entry = P().announcements[index];
       if (!entry) return;
       const role = event.target.dataset.role;
       if (!role) return;
@@ -713,18 +849,18 @@
       const role = button.dataset.role;
 
       if (role === "remove") {
-        const entry = state.announcements[index];
+        const entry = P().announcements[index];
         const label = (entry?.id || "").trim() || "este aviso";
         // Quitar un aviso es facil de deshacer (no se ha publicado aun), pero se pierde el texto
         // escrito, asi que se confirma.
         if (!window.confirm("¿Quitar " + label + "? Se perderá lo que hayas escrito.")) return;
-        state.announcements.splice(index, 1);
+        P().announcements.splice(index, 1);
       } else if (role === "up" && index > 0) {
-        const [moved] = state.announcements.splice(index, 1);
-        state.announcements.splice(index - 1, 0, moved);
-      } else if (role === "down" && index < state.announcements.length - 1) {
-        const [moved] = state.announcements.splice(index, 1);
-        state.announcements.splice(index + 1, 0, moved);
+        const [moved] = P().announcements.splice(index, 1);
+        P().announcements.splice(index - 1, 0, moved);
+      } else if (role === "down" && index < P().announcements.length - 1) {
+        const [moved] = P().announcements.splice(index, 1);
+        P().announcements.splice(index + 1, 0, moved);
       } else if (role === "lang") {
         state.previewLanguage = state.previewLanguage === "es" ? "en" : "es";
       } else if (role === "mode") {
@@ -736,7 +872,7 @@
     });
 
     els.addAnnouncementButton.addEventListener("click", function () {
-      state.announcements.push({
+      P().announcements.push({
         id: "",
         format: "banner",
         theme: "info",
@@ -758,10 +894,10 @@
     });
 
     els.cleanObsoleteButton.addEventListener("click", function () {
-      state.obsolete.forEach(function (id) {
-        delete state.overrides[id];
+      P().obsolete.forEach(function (id) {
+        delete P().overrides[id];
       });
-      state.obsolete = [];
+      P().obsolete = [];
       renderObsolete();
       renderPreview();
       message("Ids obsoletos quitados. Pulsa Publicar para aplicarlo.", "warn");
@@ -775,26 +911,54 @@
     els.rollbackButton.addEventListener("click", rollback);
   }
 
+  /** Problemas de los avisos de TODAS las plataformas, no solo de la pestaña visible. */
+  function allPlatformProblems() {
+    const problems = [];
+    const visible = state.platform;
+    PLATFORM_KEYS.forEach(function (key) {
+      if (!PLATFORMS[key].announcements) return;
+      state.platform = key;
+      allAnnouncementProblems().forEach(function (problem) {
+        problems.push(PLATFORMS[key].label + " · " + problem);
+      });
+    });
+    state.platform = visible;
+
+    const url = (state.iosStoreUrl || "").trim();
+    if (url && !/^https:\/\/apps\.apple\.com\//.test(url)) {
+      problems.push("El enlace de la App Store debe empezar por https://apps.apple.com/");
+    }
+    return problems;
+  }
+
+  function buildValues() {
+    const values = {};
+    PLATFORM_KEYS.forEach(function (key) {
+      const config = PLATFORMS[key];
+      const target = state.platforms[key];
+      values[config.overrides] = JSON.stringify(buildOverrides(key));
+      values[config.feed] = target.feedDisabled ? "true" : "false";
+      if (config.announcements) {
+        values[config.announcements] = JSON.stringify(buildAnnouncements(key));
+      }
+    });
+    values.ios_app_store_url = (state.iosStoreUrl || "").trim();
+    return values;
+  }
+
   async function publish() {
     // Se corta aqui antes de llamar al servidor: el error es el mismo, pero asi se ve junto al
     // campo que lo causa en vez de como un 400 seco.
-    const problems = allAnnouncementProblems();
+    const problems = allPlatformProblems();
     if (problems.length) {
-      message("Revisa los avisos: " + problems[0], "error");
+      message("Revisa: " + problems[0], "error");
       return;
     }
 
     els.publishButton.disabled = true;
     message("Publicando…");
     try {
-      const result = await callFunction("POST", {
-        etag: state.etag,
-        values: {
-          ui_overrides: JSON.stringify(buildOverrides()),
-          announcements: JSON.stringify(buildAnnouncements()),
-          posts_feed_disabled: els.postsFeedDisabled.checked ? "true" : "false"
-        }
-      });
+      const result = await callFunction("POST", { etag: state.etag, values: buildValues() });
       state.etag = result.etag || state.etag;
       message("Publicado. Los dispositivos lo recogerán en su próximo refresco (hasta 12 h).", "ok");
       await loadTemplate();
@@ -813,22 +977,30 @@
   }
 
   async function rollback() {
-    if (state.previousJson === null) return;
     const confirmed = window.confirm(
-      "Se va a republicar lo que estaba guardado antes de tus cambios sin publicar, tanto los " +
-        "botones como los avisos. ¿Seguir?"
+      "Se va a republicar lo que estaba guardado antes de tus cambios sin publicar, en las " +
+        "tres pestañas: botones, interruptores y avisos. ¿Seguir?"
     );
     if (!confirmed) return;
 
     els.rollbackButton.disabled = true;
     message("Restaurando…");
     try {
-      const values = { ui_overrides: state.previousJson };
-      // Los avisos entran solo si se leyeron: mandar "[]" cuando la lectura fallo los borraria
-      // todos en nombre de un rollback.
-      if (state.previousAnnouncementsJson !== null) {
-        values.announcements = state.previousAnnouncementsJson;
-      }
+      // Se reenvía el valor leído al cargar; un parámetro que no existía se reenvía con su
+      // valor inerte ("{}" / "[]"), que equivale a no tenerlo.
+      const values = {};
+      PLATFORM_KEYS.forEach(function (key) {
+        const config = PLATFORMS[key];
+        const target = state.platforms[key];
+        if (target.previousOverridesJson !== null) {
+          values[config.overrides] = target.previousOverridesJson;
+        }
+        if (target.previousFeed !== null) values[config.feed] = target.previousFeed;
+        if (config.announcements && target.previousAnnouncementsJson !== null) {
+          values[config.announcements] = target.previousAnnouncementsJson;
+        }
+      });
+      if (state.previousIosStoreUrl !== null) values.ios_app_store_url = state.previousIosStoreUrl;
       await callFunction("POST", { etag: state.etag, values: values });
       message("Restaurado.", "ok");
       await reload();

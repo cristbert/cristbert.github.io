@@ -2,8 +2,8 @@
   "generated_from": "flutter_chat_list/lib/core/config/ui_overrides.dart",
   "note": "generado por tools/netsus-config/gen-catalog.py; no editar a mano",
   "app": {
-    "versionCode": 655,
-    "versionName": "5.110"
+    "versionCode": 661,
+    "versionName": "5.115 "
   },
   "actions": [
     {
@@ -90,6 +90,36 @@
       "id": "chatlist.compose",
       "group": "Lista de chats",
       "label": "Lapiz de nuevo chat"
+    },
+    {
+      "id": "chatlist.filter.all",
+      "group": "Filtros de la lista de chats",
+      "label": "Etiqueta Todos"
+    },
+    {
+      "id": "chatlist.filter.unread",
+      "group": "Filtros de la lista de chats",
+      "label": "Etiqueta No leidos"
+    },
+    {
+      "id": "chatlist.filter.groups",
+      "group": "Filtros de la lista de chats",
+      "label": "Etiqueta Grupos"
+    },
+    {
+      "id": "chatlist.filter.archived",
+      "group": "Filtros de la lista de chats",
+      "label": "Etiqueta Archivados"
+    },
+    {
+      "id": "shell.tab.posts",
+      "group": "Barra inferior",
+      "label": "Pestana Publicaciones (barra inferior)"
+    },
+    {
+      "id": "shell.tab.profile",
+      "group": "Barra inferior",
+      "label": "Pestana Perfil (barra inferior)"
     },
     {
       "id": "newchat.createGroup",

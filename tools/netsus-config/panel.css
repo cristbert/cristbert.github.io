@@ -574,3 +574,50 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* --- Pestañas de plataforma --- */
+
+.panel-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 8px;
+}
+
+.panel-tab {
+  font: inherit;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(127, 127, 127, 0.35);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.panel-tab.is-active {
+  background: #1b7a55;
+  border-color: #1b7a55;
+  color: #fff;
+  font-weight: 700;
+}
+
+.panel-tab-count {
+  display: inline-block;
+  min-width: 18px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.25);
+  font-size: 12px;
+  text-align: center;
+}
+
+.panel-store-url {
+  margin-top: 14px;
+}
+
+/* Las tarjetas fijan `display: grid`, que gana al atributo `hidden` del navegador: sin esto la
+   tarjeta "Verificando acceso" y el editor de avisos de "Todas" se ven aunque el JS los oculte. */
+[hidden] {
+  display: none !important;
+}
