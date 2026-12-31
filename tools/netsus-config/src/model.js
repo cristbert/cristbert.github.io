@@ -302,17 +302,224 @@ function fromValues(values) {
   );
 }
 
-/**
- * Otra persona ha publicado mientras se editaba: lo suyo, con mis cambios encima. Se decide por
- * parámetros enteros, así que en uno que hayamos tocado los dos queda lo mío.
+// ---------------------------------------------------------------------------
+// Versiones
+// ---------------------------------------------------------------------------
+
+/*
+ * Lo publicado son capas: `base`, lo que ven todas las versiones, y `spans`, los rangos que ven
+ * otra cosa. Cada rango lleva su configuración entera, y los de una misma app no se pisan:
+ *
+ *   { base: config, spans: [{ os: "android", from: 663, until: 670, config }] }
+ *
+ * `until: null` es "en adelante". En Firebase cada rango es una condición (ver template.ts en la
+ * función), que evalúa su servidor: vale para las apps ya instaladas y para versiones que este
+ * panel todavía no conoce.
  */
-export function rebase(draft, published, latest) {
-  return fromValues({ ...buildValues(latest), ...changedValues(draft, published) }).config;
+const OSES = ["android", "ios"];
+
+/** El versionCode más alto que admite Play. */
+export const MAX_VERSION = 2100000000;
+
+const SPAN_NAME = /^panel_(android|ios)_(\d+)_(\d+|max)$/;
+
+/** Los parámetros que lee una app: los comunes y los suyos. */
+const parametersOf = (os) => ["all", os].flatMap((key) => {
+  const { overrides, feed, appearance, announcements } = PLATFORMS[key];
+  return [overrides, feed, appearance, announcements].filter(Boolean);
+}).concat(os === "ios" ? ["ios_app_store_url"] : []);
+
+/** Si a una app le llega lo de esa pestaña. */
+export const isReadBy = (os, platform) => platform === "all" || platform === os;
+
+export const covers = (range, version) =>
+  version >= range.from && (range.until === null || version <= range.until);
+
+function valuesFor(os, config) {
+  const values = buildValues(config);
+  return Object.fromEntries(parametersOf(os).map((name) => [name, values[name]]));
+}
+
+const looksSame = (os, a, b) => JSON.stringify(valuesFor(os, a)) === JSON.stringify(valuesFor(os, b));
+
+/**
+ * @param template lo que devuelve la función: `parameters` y `conditions`.
+ * @return { layers, broken, foreign } donde `foreign` son las condiciones hechas en la consola de
+ *   Firebase que cambian algo de aquí. El panel no las toca, pero mandan más que él.
+ */
+export function readTemplate({ parameters = {}, conditions = [] }) {
+  const { config: base, broken } = readParameters(parameters);
+  const used = (name) => Object.keys(parameters[name]?.conditionalValues ?? {});
+  const spans = conditions.flatMap(({ name }) => {
+    const [, os, from, until] = SPAN_NAME.exec(name) ?? [];
+    if (!os) return [];
+    const seen = Object.fromEntries(Object.entries(parameters).map(([key, parameter]) =>
+      [key, { defaultValue: parameter.conditionalValues?.[name] ?? parameter.defaultValue }]));
+    const read = readParameters(seen);
+    broken.push(...read.broken);
+    return [{ os, from: Number(from), until: until === "max" ? null : Number(until), config: read.config }];
+  });
+  return {
+    layers: tidy({ base, spans }),
+    broken: [...new Set(broken)],
+    foreign: [...new Set(OSES.flatMap(parametersOf).flatMap(used))].filter((name) => !SPAN_NAME.test(name))
+  };
+}
+
+/** Sin rangos que digan lo mismo que la base, y los seguidos que son iguales, en uno. */
+function tidy({ base, spans }) {
+  const out = [];
+  [...spans].sort((a, b) => a.os.localeCompare(b.os) || a.from - b.from).forEach((span) => {
+    if (looksSame(span.os, span.config, base)) return;
+    const last = out.at(-1);
+    if (last?.os === span.os && last.until !== null && last.until + 1 === span.from &&
+      looksSame(span.os, last.config, span.config)) last.until = span.until;
+    else out.push({ ...span });
+  });
+  return { base, spans: out };
+}
+
+/** Los rangos en que se parte una app por los bordes de estos, sin los huecos entre ellos. */
+function split(ranges) {
+  const starts = [...new Set(ranges.flatMap(({ from, until }) => until === null ? [from] : [from, until + 1]))]
+    .sort((a, b) => a - b);
+  return starts
+    .map((from, index) => ({ from, until: index + 1 < starts.length ? starts[index + 1] - 1 : null }))
+    .filter(({ from }) => ranges.some((range) => covers(range, from)));
+}
+
+const spanAt = (layers, os, version) => layers.spans.find((span) => span.os === os && covers(span, version));
+
+/** El rango publicado en el que está otro, si lo hay. */
+export const findSpan = (layers, view) => view ? spanAt(layers, view.os, view.from) ?? null : null;
+
+/** Lo que ven esas versiones; sin decir cuáles, las que no tienen nada propio. */
+export const configAt = (layers, view) => findSpan(layers, view)?.config ?? layers.base;
+
+/** Las mismas capas con otra configuración en las versiones que se están viendo. */
+export function withConfig(layers, view, config) {
+  const span = findSpan(layers, view);
+  return span
+    ? { base: layers.base, spans: layers.spans.map((other) => (other === span ? { ...span, config } : other)) }
+    : { base: config, spans: layers.spans };
+}
+
+const NO_NAMES = { actions: [], themes: [], layouts: [] };
+
+/** Pone en `target` lo que cambia de `before` a `after`, y le deja todo lo demás. */
+export function patch(target, before, after) {
+  const out = clone(target);
+  // Deshacer el camino de vuelta es hacer el de ida.
+  describeChanges(before, after, NO_NAMES).forEach((change) => change.undo(out));
+  return out;
+}
+
+/**
+ * Las capas después de publicar lo que cambia de `before` a `after`.
+ *
+ * @param scope "all", o un rango por app: `{ android: { from, until } | null, ios: ... }`. Con
+ *   "all" cambia en todas partes, también donde unas versiones tenían algo propio.
+ */
+export function publishTo(layers, before, after, scope) {
+  const changed = (config) => patch(config, before, after);
+  if (scope === "all") {
+    return tidy({
+      base: changed(layers.base),
+      spans: layers.spans.map((span) => ({ ...span, config: changed(span.config) }))
+    });
+  }
+  const spans = OSES.flatMap((os) => {
+    const range = scope[os];
+    const own = layers.spans.filter((span) => span.os === os);
+    return split(range ? [...own, range] : own).map(({ from, until }) => {
+      const config = configAt(layers, { os, from });
+      return { os, from, until, config: range && covers(range, from) ? changed(config) : config };
+    });
+  });
+  return tidy({ base: layers.base, spans });
+}
+
+/** Lo que se manda a la función: de la base solo lo que cambia, y todos los rangos. */
+export function publishBody(next, previous) {
+  const base = buildValues(next.base);
+  return {
+    values: changedValues(next.base, previous.base),
+    spans: next.spans.map(({ os, from, until, config }) => ({
+      os,
+      from,
+      until,
+      values: Object.fromEntries(Object.entries(valuesFor(os, config)).filter(([name, value]) => base[name] !== value))
+    }))
+  };
+}
+
+/**
+ * Lo que se escribe en las dos casillas de un rango. Una vacía es "en adelante" o "y anteriores".
+ * Vale cualquier número: este panel puede ir por detrás de la última versión de la app.
+ */
+export function readRange(from, until) {
+  const [first, last] = [from, until].map((text) => String(text).trim());
+  if (!first && !last) return { problem: "Escribe al menos una versión." };
+  if ([first, last].some((text) => text && !isWhole(text))) {
+    return { problem: "Las versiones son números enteros, sin puntos ni letras." };
+  }
+  const range = { from: Number(first || 0), until: last ? Number(last) : null };
+  if (Math.max(range.from, range.until ?? 0) > MAX_VERSION) {
+    return { problem: "La versión más alta que admiten las tiendas es la " + MAX_VERSION + "." };
+  }
+  if (range.until !== null && range.from > range.until) {
+    return { problem: "El rango está al revés: no lo vería nadie." };
+  }
+  return { range };
+}
+
+export function rangeText({ from, until }) {
+  if (until === null) return from ? from + " en adelante" : "todas";
+  if (from === until) return String(from);
+  return from ? from + " a " + until : until + " y anteriores";
+}
+
+export const spanText = (span) => PLATFORMS[span.os].label + " " + rangeText(span);
+
+export function scopeText(scope) {
+  if (scope === "all") return "Todas las versiones";
+  return OSES.filter((os) => scope[os]).map((os) => spanText({ os, ...scope[os] })).join(" · ");
+}
+
+/** Los problemas de todas las capas. Los de un rango llevan `span`; los que ya tiene la base no se repiten. */
+export function findLayerProblems(layers, catalog) {
+  const base = findProblems(layers.base, catalog);
+  const isKnown = (problem) => base.some((other) => other.platform === problem.platform && other.text === problem.text);
+  return base.concat(layers.spans.flatMap((span) => findProblems(span.config, catalog)
+    .filter((problem) => isReadBy(span.os, problem.platform) && !isKnown(problem))
+    .map((problem) => ({ ...problem, span, text: spanText(span) + ". " + problem.text }))));
+}
+
+/**
+ * Lo que distingue unas capas de otras.
+ * @return [{ span, changes }], con `span` null para las versiones sin nada propio. Lo que un rango
+ *   cambia igual que la base no se repite.
+ */
+export function describeLayerChanges(after, before, catalog) {
+  const base = describeChanges(after.base, before.base, catalog);
+  const isBase = (change) => base.some((other) =>
+    other.platform === change.platform && other.text === change.text && other.detail === change.detail);
+  const spans = OSES.flatMap((os) =>
+    split([...after.spans, ...before.spans].filter((span) => span.os === os)).map((range) => {
+      const span = { os, ...range };
+      return {
+        span,
+        changes: describeChanges(configAt(after, span), configAt(before, span), catalog)
+          .filter((change) => isReadBy(os, change.platform) && !isBase(change))
+      };
+    }));
+  return [{ span: null, changes: base }, ...spans].filter(({ changes }) => changes.length);
 }
 
 /** Para guardar en un archivo, y para leerlo después. */
-export function exportFile(config) {
-  return JSON.stringify({ app: "netsus-config", version: 1, values: buildValues(config) }, null, 2);
+export function exportFile(layers) {
+  const { spans } = publishBody(layers, layers);
+  return JSON.stringify({ app: "netsus-config", version: 2, values: buildValues(layers.base), spans }, null, 2);
 }
 
 export function importFile(text) {
@@ -325,9 +532,17 @@ export function importFile(text) {
   if (data?.app !== "netsus-config" || !isObject(data.values)) {
     throw new Error("Ese archivo no es una copia de este panel.");
   }
-  const { config, broken } = fromValues(data.values);
-  if (broken.length) throw new Error("La copia está dañada: " + broken.join(", "));
-  return config;
+  const { config: base, broken } = fromValues(data.values);
+  // Las copias de antes de los rangos no llevan `spans`.
+  const spans = (data.spans ?? []).map(({ os, from, until, values }) => {
+    const read = fromValues({ ...data.values, ...values });
+    const { range, problem } = readRange(from, until ?? "");
+    if (!OSES.includes(os) || problem) broken.push("rangos de versiones");
+    broken.push(...read.broken);
+    return { os, ...range, config: read.config };
+  });
+  if (broken.length) throw new Error("La copia está dañada: " + [...new Set(broken)].join(", "));
+  return tidy({ base, spans });
 }
 
 // ---------------------------------------------------------------------------
@@ -445,9 +660,13 @@ export function overrideOf(config, key, id) {
 }
 
 export function editOverride(config, key, id, change) {
-  const next = Object.assign({}, overrideOf(config, key, id), change);
-  if (next.hidden || next.es.trim() || next.en.trim()) config.platforms[key].overrides[id] = next;
-  else delete config.platforms[key].overrides[id];
+  writeOverride(config.platforms[key], id, change);
+}
+
+function writeOverride(platform, id, change) {
+  const next = { hidden: false, es: "", en: "", ...platform.overrides[id], ...change };
+  if (next.hidden || next.es.trim() || next.en.trim()) platform.overrides[id] = next;
+  else delete platform.overrides[id];
 }
 
 /** Un id libre a partir del texto: `actualiza-2026-12`, `actualiza-2026-12-2`... */
@@ -588,7 +807,8 @@ export function findProblems(config, catalog) {
  * Diferencias entre dos configuraciones, en palabras y una a una.
  *
  * @return [{ platform, section, text, detail, undo }]. `undo(config)` deja esa parte de `config`
- *   como estaba en `before`.
+ *   como estaba en `before`, y vale para cualquier configuración, no solo para `after`: lo que
+ *   tenga de más se queda (ver `patch`).
  */
 export function describeChanges(after, before, catalog) {
   const out = [];
@@ -619,7 +839,7 @@ export function describeChanges(after, before, catalog) {
       });
       old[kind].removed.filter((id) => !now[kind].removed.includes(id)).forEach((id) => {
         add(kind, Kind + " restaurado: " + name(id), "Quien lo tenía lo recupera.",
-          (platform) => { platform[kind].removed.push(id); });
+          (platform) => { if (!platform[kind].removed.includes(id)) platform[kind].removed.push(id); });
       });
     });
 
@@ -648,7 +868,7 @@ export function describeChanges(after, before, catalog) {
         gone.length ? "Sale: " + gone.join(", ") : ""
       ].filter(Boolean).join(" · ");
       add("seasons", "Temporadas: " + nowList.length, detail || "Solo cambia el orden.",
-        (platform) => { platform.seasons = clone(old.seasons); });
+        (platform) => { platform.seasons = mergeList(platform.seasons, now.seasons, old.seasons, JSON.stringify); });
     }
 
     const built = [buildOverrides(now.overrides), buildOverrides(old.overrides)];
@@ -657,8 +877,8 @@ export function describeChanges(after, before, catalog) {
       if (JSON.stringify(a) === JSON.stringify(b)) return;
       add("buttons", "«" + (actions.get(id) ?? id) + "»: " + describeOverride(a), "Antes: " + describeOverride(b),
         (platform) => {
-          if (old.overrides[id]) platform.overrides[id] = clone(old.overrides[id]);
-          else delete platform.overrides[id];
+          const [from, to] = [now, old].map((side) => ({ hidden: false, es: "", en: "", ...side.overrides[id] }));
+          writeOverride(platform, id, Object.fromEntries(Object.entries(to).filter(([name, value]) => from[name] !== value)));
         });
     });
 
@@ -672,7 +892,9 @@ export function describeChanges(after, before, catalog) {
         ["quitados", oldList.map((entry) => entry.id).filter((id) => !ids.includes(id))]
       ].filter(([, list]) => list.length).map(([word, list]) => word + ": " + list.map((id) => id || "(sin id)").join(", "));
       add("announcements", "Avisos: " + nowList.length, parts.join(" · ") || "Solo cambia el orden.",
-        (platform) => { platform.announcements = clone(old.announcements); });
+        (platform) => {
+          platform.announcements = mergeList(platform.announcements, now.announcements, old.announcements, (entry) => entry.id.trim());
+        });
     }
 
     if (now.feedDisabled !== old.feedDisabled) {
@@ -691,6 +913,18 @@ export function describeChanges(after, before, catalog) {
     });
   }
   return out;
+}
+
+/** `target` con lo que cambia de `from` a `to`, elemento a elemento. Lo que solo tiene él se queda. */
+function mergeList(target, from, to, keyOf) {
+  const text = JSON.stringify;
+  if (text(target) === text(from)) return clone(to);
+  const find = (list, item) => list.find((other) => keyOf(other) === keyOf(item));
+  const kept = target.filter((item) => find(to, item) || !find(from, item)).map((item) => {
+    const next = find(to, item);
+    return next && text(next) !== text(find(from, item)) ? next : item;
+  });
+  return clone([...kept, ...to.filter((item) => !find(from, item) && !find(target, item))]);
 }
 
 function describeOverride(entry) {

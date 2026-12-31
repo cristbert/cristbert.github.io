@@ -9,7 +9,7 @@
  * vivir en un navegador. La edge function las guarda y comprueba que quien llama es admin. El
  * control de acceso de este fichero es cosmético.
  */
-import * as m from "./model.js?v=4";
+import * as m from "./model.js?v=5";
 
 const FUNCTION_URL =
   "https://ifvxhywcfxsobupctezb.supabase.co/functions/v1/admin-remote-config";
@@ -21,10 +21,16 @@ const $ = (id) => document.getElementById(id);
 const state = {
   catalog: { groups: [], themes: [], layouts: [], actions: [], app: {} },
   userName: "",
-  /** Lo que hay en Firebase y lo que se está editando. */
+  /** Todo lo que hay en Firebase: lo de todas las versiones y lo que solo ven unas. */
+  layers: { base: m.emptyConfig(), spans: [] },
+  /** Las versiones que se están viendo: null = las que no tienen nada propio, o { os, from, until }. */
+  view: null,
+  /** Lo que tienen publicado esas versiones, y lo que se está editando. */
   published: m.emptyConfig(),
   draft: m.emptyConfig(),
   broken: [],
+  /** Condiciones hechas en la consola de Firebase, que mandan más que el panel. */
+  foreign: [],
   /** Se manda al publicar, para no pisar cambios ajenos. */
   etag: null,
   version: null,
@@ -39,6 +45,10 @@ const state = {
   preview: { language: "es", dark: true },
   /** null = sin pedir, "loading", { error } o la lista. */
   history: null,
+  /** Lo elegido en la ventana de publicar. */
+  review: null,
+  /** Lo que se va a publicar entero: una versión anterior, una copia o quitar un rango. */
+  snapshot: null,
   publishing: false
 };
 
@@ -50,6 +60,7 @@ const SECTIONS = {
   buttons: { label: "Botones y textos", icon: "toggle", group: "Contenido", text: "Oculta botones o cambia lo que dicen.", platform: true },
   announcements: { label: "Avisos", icon: "megaphone", group: "Contenido", text: "Carteles sobre la lista de chats.", platform: true },
   general: { label: "General", icon: "sliders", group: "Contenido", text: "Interruptores y enlaces.", platform: true },
+  versions: { label: "Por versión", icon: "layers", group: "Control", text: "Lo que unas versiones tienen y las demás no." },
   history: { label: "Historial", icon: "history", group: "Control", text: "Lo publicado antes, para compararlo o recuperarlo." },
   backup: { label: "Copia y JSON", icon: "code", group: "Control", text: "Guarda, recupera o mira lo que se publica." }
 };
@@ -66,6 +77,7 @@ const ICONS = {
   toggle: "M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7zM16 12h.01",
   megaphone: "M4 10v4h3l9 5V5L7 10zM19 9.5a4 4 0 0 1 0 5M8 14l1 5h2.5",
   sliders: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
+  layers: "m12 3 9 5-9 5-9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5",
   history: "M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4M12 8v4l3 2",
   code: "m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4 4",
@@ -137,6 +149,17 @@ const plural = (count, one, many) => count + " " + (count === 1 ? one : many);
 
 const own = () => state.draft.platforms[state.platform];
 
+/** Las pestañas que cuentan para las versiones que se están viendo. */
+const platformKeys = () => state.view ? ["all", state.view.os] : m.PLATFORM_KEYS;
+
+const changesNow = () => m.describeChanges(state.draft, state.published, state.catalog);
+const problemsNow = () => m.findProblems(state.draft, state.catalog)
+  .filter((problem) => platformKeys().includes(problem.platform));
+const hasPending = () => Object.keys(m.changedValues(state.draft, state.published)).length > 0;
+
+/** La última versión que conoce el panel. Solo la de Android: sale del build.gradle.kts. */
+const knownVersion = (os) => (os === "android" ? state.catalog.app.versionCode : null);
+
 const shot = (kind, id, mode = state.shots) =>
   '<img src="thumbs/' + (kind === "themes" ? "theme" : "layout") + "-" + esc(id) + "-" + mode +
   '.png" width="264" height="389" loading="lazy" alt="">';
@@ -203,16 +226,38 @@ async function loadCatalog() {
   state.catalog = { ...looks, actions: actions.actions, app: actions.app ?? {} };
 }
 
-/** @return la configuración que hay ahora en Firebase, ya apuntada como publicada. */
+/** Lee lo que hay ahora en Firebase y lo apunta como publicado. El borrador no se toca. */
 async function loadPublished() {
   const payload = await call("GET");
-  const { config, broken } = m.readParameters(payload.parameters);
-  state.etag = payload.etag;
-  state.version = payload.version;
-  state.broken = broken;
-  state.published = config;
-  state.history = null;
-  return config;
+  const { layers, broken, foreign } = m.readTemplate(payload);
+  Object.assign(state, { etag: payload.etag, version: payload.version, broken, foreign, history: null });
+  setPublished(layers);
+}
+
+/** Vuelve a leer sin perder lo que se está editando. */
+async function reloadKeepingDraft() {
+  const before = state.published;
+  await loadPublished();
+  state.draft = m.patch(state.published, before, state.draft);
+}
+
+/** @param view las versiones que se quieren ver. Si ya no tienen nada propio, se ven las generales. */
+function setPublished(layers, view = state.view) {
+  state.layers = layers;
+  const span = m.findSpan(layers, view);
+  state.view = span && { os: span.os, from: span.from, until: span.until };
+  state.published = m.configAt(layers, state.view);
+  if (!platformKeys().includes(state.platform)) state.platform = state.view.os;
+}
+
+/** Publica estas capas. Si Firebase no las acepta, no cambia nada. */
+async function send(next, note, view) {
+  const result = await call("POST", { body: { etag: state.etag, ...m.publishBody(next, state.layers), note } });
+  Object.assign(state, { version: result.version, history: null, broken: [], etag: result.etag });
+  setPublished(next, view);
+  if (!result.etag) await loadPublished();
+  state.draft = m.clone(state.published);
+  state.openAnnouncement = -1;
 }
 
 async function loadHistory() {
@@ -231,14 +276,18 @@ async function loadHistory() {
 // ---------------------------------------------------------------------------
 
 function render() {
-  // Repintar no debe hacer perder el sitio a quien está escribiendo.
+  keepingFocus(() => {
+    renderFrame();
+    $("view").innerHTML = VIEWS[state.section]();
+  });
+}
+
+/** Repintar no debe hacer perder el sitio a quien está escribiendo. */
+function keepingFocus(paint) {
   const active = document.activeElement;
   const key = active?.dataset?.key;
   const range = key && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
-
-  renderFrame();
-  $("view").innerHTML = VIEWS[state.section]();
-
+  paint();
   if (key) {
     const again = document.querySelector('[data-key="' + CSS.escape(key) + '"]');
     again?.focus({ preventScroll: true });
@@ -248,8 +297,8 @@ function render() {
 
 /** Todo menos la sección: lo que cambia mientras se escribe en ella. */
 function renderFrame() {
-  const changes = m.describeChanges(state.draft, state.published, state.catalog);
-  const problems = m.findProblems(state.draft, state.catalog);
+  const changes = changesNow();
+  const problems = problemsNow();
   renderNav(changes, problems);
   renderTop(changes);
   renderSavebar(changes, problems);
@@ -285,9 +334,16 @@ function renderTop(changes) {
     '<div class="top-tools">' +
     button("Buscar", "find", { style: "ghost search-btn", iconName: "search", title: "Buscar en todo el panel (Ctrl K)" }) +
     button("", "reload", { style: "ghost square", iconName: "refresh", title: "Volver a leer de Firebase" }) + "</div>" +
+    (state.layers.spans.length && (section.platform || state.section === "home")
+      ? '<div class="top-platform"><span>Estás viendo</span>' + select([
+        ["", "Versiones generales"],
+        ...state.layers.spans.map((span, index) => [String(index), m.spanText(span)])
+      ], String(state.layers.spans.indexOf(m.findSpan(state.layers, state.view))).replace("-1", ""), { edit: "view", key: "view" }, "Versiones que estás viendo") +
+        "<small>" + (state.view ? "Solo estas versiones ven esto." : "Las que no tienen nada propio.") + "</small></div>"
+      : "") +
     (section.platform
       ? '<div class="top-platform"><span>Se aplica en</span>' + segments(
-        m.PLATFORM_KEYS.map((key) => [
+        platformKeys().map((key) => [
           key, m.PLATFORMS[key].label,
           changes.some((change) => change.platform === key && change.section === state.section)
         ]), state.platform, "platform") + "<small>" + esc(platformHint()) + "</small></div>"
@@ -296,7 +352,7 @@ function renderTop(changes) {
 
 function platformHint() {
   if (state.section === "announcements") return "Cada app tiene los suyos.";
-  if (state.platform === "all") return "Android e iOS a la vez.";
+  if (state.platform === "all") return state.view ? "Lo común, pero solo para estas versiones." : "Android e iOS a la vez.";
   return "Solo " + m.PLATFORMS[state.platform].label + ". Se suma a lo de Todas.";
 }
 
@@ -315,12 +371,12 @@ function renderSavebar(changes, problems) {
 
 function viewHome() {
   const { draft, catalog } = state;
-  const problems = m.findProblems(draft, catalog);
-  const count = (pick) => m.PLATFORM_KEYS.reduce((sum, key) => sum + pick(draft.platforms[key]), 0);
-  const removed = (kind) => new Set(m.PLATFORM_KEYS.flatMap((key) => draft.platforms[key][kind].removed)).size;
+  const problems = problemsNow();
+  const count = (pick) => platformKeys().reduce((sum, key) => sum + pick(draft.platforms[key]), 0);
+  const removed = (kind) => new Set(platformKeys().flatMap((key) => draft.platforms[key][kind].removed)).size;
   const overrides = (test) => count((platform) => Object.values(platform.overrides).filter(test).length);
 
-  const phones = ["android", "ios"].map((key) => {
+  const phones = platformKeys().filter((key) => key !== "all").map((key) => {
     const theme = m.effectiveDefault(draft, key, "themes", idsOf("themes"));
     const layout = m.effectiveDefault(draft, key, "layouts", idsOf("layouts"));
     const season = m.seasonsFor(draft, key).find((item) => m.seasonIncludes(item, m.today()));
@@ -337,7 +393,8 @@ function viewHome() {
     ["seasons", count((platform) => platform.seasons.length), "temporadas", "programadas"],
     ["buttons", overrides((entry) => entry.hidden), "botones ocultos", "de " + catalog.actions.length],
     ["buttons", overrides((entry) => entry.es || entry.en), "textos cambiados", "en botones"],
-    ["announcements", count((platform) => platform.announcements.length), "avisos", "en las dos apps"]
+    ["announcements", count((platform) => platform.announcements.length), "avisos", state.view ? "en esta app" : "en las dos apps"],
+    ["versions", state.layers.spans.length, state.layers.spans.length === 1 ? "rango de versiones" : "rangos de versiones", "con algo propio"]
   ].map(([section, value, label, detail]) =>
     '<button type="button" class="tile-stat"' + data({ do: "go", section }) + "><b>" + value + "</b><span>" + esc(label) +
     "</span><small>" + esc(detail) + "</small></button>").join("");
@@ -345,14 +402,17 @@ function viewHome() {
   return (state.broken.length
     ? note("<strong>Hay parámetros en Firebase que no se entienden:</strong> " + esc(state.broken.join(", ")) +
       ". La app los trata como vacíos, y aquí se ven igual.", "warn")
+    : "") + (state.foreign.length
+    ? note("<strong>En la consola de Firebase hay condiciones hechas a mano:</strong> " + esc(state.foreign.join(", ")) +
+      ". Mandan más que este panel, que no las enseña ni las toca.", "warn")
     : "") +
-    '<section class="card"><h2>Quien no ha elegido tema ve esto</h2><p class="lead">Quien eligió el suyo no cambia, salvo que lo retires.</p>' +
+    '<section class="card"><h2>Quien no ha elegido tema ve esto' + (state.view ? " en " + esc(m.spanText(state.view)) : "") + '</h2><p class="lead">Quien eligió el suyo no cambia, salvo que lo retires.</p>' +
     '<div class="nows">' + phones + "</div></section>" +
     '<div class="tiles">' + tiles + "</div>" +
     '<div class="columns"><section class="card"><h2>Por revisar</h2>' + problemList(problems) + "</section>" +
     '<section class="card"><h2>Últimas publicaciones</h2>' + historyList(5) + "</section></div>" +
     '<section class="card"><h2>Cómo llegan los cambios</h2><ul class="facts">' +
-    "<li>Cada móvil consulta la configuración como mucho cada 12 horas, así que un cambio tarda en llegar a todos.</li>" +
+    "<li>Cada móvil consulta la configuración como mucho cada 12 horas, así que un cambio tarda en llegar a todos. Quien actualiza la app puede tardar eso mismo en recibir lo de su versión nueva.</li>" +
     "<li>Temas, diseños y temporadas funcionan desde la versión " + m.APPEARANCE_VERSION + " de Android y en iOS con Firebase. Las anteriores los ignoran." +
     (catalog.app.versionCode ? " La del código es ahora la " + esc(catalog.app.versionCode) + "." : "") + "</li>" +
     "<li>Ocultar un botón no cierra la función: una app modificada puede seguir usándola. Lo que deba estar cerrado se corta en el servidor.</li>" +
@@ -362,9 +422,9 @@ function viewHome() {
 function problemList(problems) {
   if (!problems.length) return '<p class="ok">' + icon("check") + "Todo en orden.</p>";
   return '<ul class="problems">' + problems.map((problem) =>
-    '<li class="' + problem.level + '">' + icon("alert") + "<div><p>" + esc(problem.text) + "</p><button type=\"button\" class=\"link\"" +
+    '<li class="' + problem.level + '">' + icon("alert") + "<div><p>" + esc(problem.text) + "</p>" + (problem.span ? "" : "<button type=\"button\" class=\"link\"" +
     data({ do: "go", section: problem.section, platform: problem.platform }) + ">Ir a " +
-    esc(SECTIONS[problem.section].label) + " · " + m.PLATFORMS[problem.platform].label + "</button></div></li>").join("") + "</ul>";
+    esc(SECTIONS[problem.section].label) + " · " + m.PLATFORMS[problem.platform].label + "</button>") + "</div></li>").join("") + "</ul>";
 }
 
 // ---------------------------------------------------------------------------
@@ -621,8 +681,8 @@ const ANNOUNCEMENT_PRESETS = {
 function viewAnnouncements() {
   if (state.platform === "all") {
     return empty("Elige Android o iOS", "Cada aviso va por número de versión, y los de las dos tiendas no se parecen. Se escriben por separado y puedes copiar uno al otro.",
-      '<div class="row center">' + button("Avisos de Android", "platform", { style: "primary", value: "android" }) +
-      button("Avisos de iOS", "platform", { style: "primary", value: "ios" }) + "</div>");
+      '<div class="row center">' + platformKeys().filter((key) => key !== "all").map((key) =>
+        button("Avisos de " + m.PLATFORMS[key].label, "platform", { style: "primary", value: key })).join("") + "</div>");
   }
   const list = own().announcements;
   return '<div class="toolbar"><span class="grow">Nuevo:</span>' + Object.entries(ANNOUNCEMENT_PRESETS).map(([id, [name]]) =>
@@ -665,7 +725,7 @@ function announcementEditor(entry, index, problems, other) {
     field("Id", text("id", 'spellcheck="false"'), "Si lo cambias, vuelve a salirle a quien ya lo cerró.") +
     '<label class="field check"><span>Se puede cerrar</span>' + toggle(entry.dismissible, { edit: "announcement-choice", name: "dismissible", index, key: "dismissible" + index }) + "</label>" +
     '<div class="wide" data-live="problems">' + inlineProblems(problems) + "</div>" +
-    '<div class="wide">' + button("Copiar a " + m.PLATFORMS[other].label, "send-announcement", { style: "small", iconName: "copy", index, title: "Sin el rango de versiones" }) + "</div></div>" +
+    (state.view ? "" : '<div class="wide">' + button("Copiar a " + m.PLATFORMS[other].label, "send-announcement", { style: "small", iconName: "copy", index, title: "Sin el rango de versiones" }) + "</div>") + "</div>" +
     '<aside><div class="row">' + segments([["es", "ES"], ["en", "EN"]], state.preview.language, "preview-language") +
     segments([["dark", "Oscuro"], ["light", "Claro"]], state.preview.dark ? "dark" : "light", "preview-mode") + "</div>" +
     '<div data-live="phone">' + phone(entry) + "</div></aside></div>";
@@ -678,8 +738,7 @@ function audience(entry) {
   const [min, max] = [entry.min.trim(), entry.max.trim()];
   const scope = min && max ? "versiones " + min + " a " + max : max ? "versión " + max + " y anteriores"
     : min ? "versión " + min + " y posteriores" : "todas las versiones";
-  // La versión actual solo se conoce en Android: sale del build.gradle.kts.
-  const current = state.platform === "android" ? state.catalog.app.versionCode : null;
+  const current = knownVersion(state.platform);
   if (!current || (!min && !max)) return scope;
   const reaches = (!min || current >= Number(min)) && (!max || current <= Number(max));
   return scope + (reaches ? ", incluida la actual (" : ", no la actual (") + current + ")";
@@ -706,10 +765,27 @@ function viewGeneral() {
     "<p>La pestaña con las publicaciones de los contactos. Al apagarla desaparece de la barra de abajo.</p>" +
     (above ? badge("Apagadas en Todas", "bad") : "") + "</div>" +
     toggle(!own().feedDisabled && !above, { edit: "feed", key: "feed" }, { disabled: above, label: "Publicaciones encendidas" }) + "</div></section>" +
-    '<section class="card"><h2>App Store</h2>' + field("Ficha de Mesgot en la App Store",
+    (state.view?.os === "android" ? "" : '<section class="card"><h2>App Store</h2>' + field("Ficha de Mesgot en la App Store",
       '<input type="url" placeholder="https://apps.apple.com/app/id0000000000" value="' + esc(state.draft.iosStoreUrl) + '"' +
       data({ edit: "store-url", key: "store-url" }) + ">",
-      "La abre el botón «Actualizar» de los avisos en iOS. Vacío, busca Mesgot en la tienda.") + "</section>";
+      "La abre el botón «Actualizar» de los avisos en iOS. Vacío, busca Mesgot en la tienda.") + "</section>");
+}
+
+function viewVersions() {
+  const { layers, catalog } = state;
+  return note("Al publicar eliges si un cambio es para todas las versiones o solo para unas. Aquí está lo que solo ven unas. Las demás, y las que salgan nuevas fuera de estos rangos, ven lo general.") +
+    (layers.spans.length ? "" : empty("Todas las versiones ven lo mismo", "Cuando publiques algo solo para unas versiones, saldrá aquí.")) +
+    '<div class="stack">' + layers.spans.map((span, index) => {
+      const known = knownVersion(span.os);
+      const changes = m.describeChanges(span.config, layers.base, catalog)
+        .filter((change) => m.isReadBy(span.os, change.platform))
+        .map((change) => ({ ...change, detail: change.detail.replace("Antes:", "En las demás:") }));
+      return '<section class="card version"><header><h2>' + esc(m.spanText(span)) + "</h2>" +
+        (known && m.covers(span, known) ? badge("Incluye la " + known, "accent") : known && span.from > known ? badge("Más nuevas que la " + known) : "") +
+        '<span class="grow"></span>' + button("Ver y editar", "open-span", { style: "small", index }) +
+        button("Quitar lo propio", "drop-span", { style: "small danger", iconName: "trash", index }) + "</header>" +
+        changeList(changes) + "</section>";
+    }).join("") + "</div>";
 }
 
 function historyList(limit) {
@@ -730,21 +806,27 @@ function historyList(limit) {
 }
 
 function viewHistory() {
-  return note("Recuperar una versión la carga como borrador. Nadie la ve hasta que la publiques.") + '<section class="card">' + historyList() + "</section>";
+  return note("Al comparar una versión ves qué cambiaría. Puedes recuperarla tal cual, con las versiones que tenía cada cosa, o cargarla como borrador.") + '<section class="card">' + historyList() + "</section>";
 }
 
 function viewBackup() {
-  const values = m.buildValues(state.draft);
-  const changed = m.changedValues(state.draft, state.published);
-  return '<section class="card"><h2>Copia en un archivo</h2><p class="lead">Guarda todo lo que hay en el panel, publicado o no. Al recuperarla se carga como borrador.</p><div class="row">' +
+  const layers = m.withConfig(state.layers, state.view, state.draft);
+  const values = m.buildValues(layers.base);
+  const { values: changed, spans } = m.publishBody(layers, state.layers);
+  const pretty = (value) => {
+    // Lo que no es JSON se enseña tal cual.
+    try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; }
+  };
+  return '<section class="card"><h2>Copia en un archivo</h2><p class="lead">Guarda todo lo que hay en el panel, publicado o no. Al recuperarla ves qué cambia antes de publicar.</p><div class="row">' +
     button("Descargar copia", "export", { style: "primary" }) + button("Recuperar de un archivo", "import") + "</div></section>" +
     '<section class="card"><h2>Lo que se publica</h2><p class="lead">Un parámetro por fila, tal como llega a Firebase.</p>' +
     Object.entries(values).map(([name, value]) => {
-      let text = value;
-      try { text = JSON.stringify(JSON.parse(value), null, 2); } catch { /* No es JSON: se enseña tal cual. */ }
+      const only = spans.filter((span) => name in span.values);
       const isEmpty = ["{}", "[]", "", "false"].includes(value);
       return "<details class=\"raw\"><summary><code>" + esc(name) + "</code>" + (name in changed ? badge("Cambiado", "accent") : "") +
-        "<small>" + (isEmpty ? "vacío" : new Blob([value]).size + " bytes") + "</small></summary><pre>" + esc(text || "(vacío)") + "</pre>" +
+        (only.length ? badge(plural(only.length, "rango propio", "rangos propios")) : "") +
+        "<small>" + (isEmpty ? "vacío" : new Blob([value]).size + " bytes") + "</small></summary><pre>" + esc(pretty(value) || "(vacío)") + "</pre>" +
+        only.map((span) => "<h4>" + esc(m.spanText(span)) + "</h4><pre>" + esc(pretty(span.values[name]) || "(vacío)") + "</pre>").join("") +
         button("Copiar", "copy-raw", { style: "small", iconName: "copy", name }) + "</details>";
     }).join("") + "</section>";
 }
@@ -757,6 +839,7 @@ const VIEWS = {
   buttons: viewButtons,
   announcements: viewAnnouncements,
   general: viewGeneral,
+  versions: viewVersions,
   history: viewHistory,
   backup: viewBackup
 };
@@ -785,77 +868,240 @@ function changeList(changes, { undo = false } = {}) {
       (undo ? button("", "undo", { style: "ghost square small", iconName: "undo", index, title: "Deshacer este cambio" }) : "") + "</li>").join("") + "</ul></section>").join("");
 }
 
-function openReview(noteText = "") {
-  const changes = m.describeChanges(state.draft, state.published, state.catalog);
-  if (!changes.length) return closeDialog();
-  const problems = m.findProblems(state.draft, state.catalog);
-  const errors = problems.filter((problem) => problem.level === "error");
-  const reach = changes.some((change) => ["themes", "layouts", "seasons"].includes(change.section));
-  openDialog("Revisar y publicar",
-    (problems.length ? problemList(problems) : "") + changeList(changes, { undo: true }) +
-    (reach ? note("Los cambios de aspecto llegan desde la versión " + m.APPEARANCE_VERSION + " de Android y a iOS con Firebase. Las anteriores siguen igual.") : "") +
-    field("Nota para el historial (opcional)", '<input type="text" id="publishNote" maxlength="200" placeholder="Por ejemplo: tema de Navidad" value="' + esc(noteText) + '">'),
-    '<span class="grow hint">' + (errors.length ? "Corrige lo de arriba para poder publicar." : "Llega a los móviles en un máximo de 12 horas.") + "</span>" +
+/** Las apps a las que les llega alguno de estos cambios. */
+const reached = (changes) => ["android", "ios"].filter((os) => changes.some((change) => m.isReadBy(os, change.platform)));
+
+/** Nada elegido: para qué versiones es se pregunta siempre. */
+function newReview() {
+  const range = (os) => ({ mode: state.view && state.view.os !== os ? "none" : "range", from: "", until: "" });
+  return { pick: "", note: "", android: range("android"), ios: range("ios") };
+}
+
+/** @return { scope }, como lo pide `publishTo`, o { problem }. */
+function chosenScope(oses) {
+  const { review, view } = state;
+  if (review.pick === "all") return { scope: "all" };
+  if (review.pick === "view" && view) return { scope: { [view.os]: view } };
+  if (review.pick !== "range") return { problem: "Elige para qué versiones es." };
+  const scope = {};
+  for (const os of oses) {
+    const { mode, from, until } = review[os];
+    if (mode === "none") continue;
+    const { range, problem } = mode === "all" ? { range: { from: 0, until: null } } : m.readRange(from, until);
+    if (problem) return { problem: (oses.length > 1 ? m.PLATFORMS[os].label + ": " : "") + problem };
+    scope[os] = range;
+  }
+  return Object.keys(scope).length ? { scope } : { problem: "Así no lo vería nadie. Elige al menos una app." };
+}
+
+/** Qué pasaría al publicar con lo elegido. */
+function reviewOutcome(changes) {
+  const { scope, problem } = chosenScope(reached(changes));
+  if (problem) return { problem, problems: problemsNow() };
+  const next = m.publishTo(state.layers, state.published, state.draft, scope);
+  if (!m.describeLayerChanges(next, state.layers, state.catalog).length) {
+    return { problem: "Esas versiones ya están así.", problems: [] };
+  }
+  return { scope, next, problems: m.findLayerProblems(next, state.catalog) };
+}
+
+const isBlocked = ({ next, problems }) => !next || problems.some((problem) => problem.level === "error");
+
+function scopePicker(oses) {
+  const { review, view } = state;
+  const choice = (value, title, text) => '<label class="choice"><input type="radio" name="scope" value="' + value + '"' +
+    data({ edit: "scope-pick", key: "pick-" + value }) + (review.pick === value ? " checked" : "") + "><span><strong>" +
+    esc(title) + "</strong><small>" + esc(text) + "</small></span></label>";
+  return '<fieldset class="scope"><legend>¿Para qué versiones es?</legend>' +
+    (view ? choice("view", "Las que estás viendo", m.spanText(view) + ".") : "") +
+    choice("all", "Todas las versiones", "Las de ahora y las que vayan saliendo.") +
+    choice("range", "Solo unas versiones", "Dices desde cuál y hasta cuál, aunque todavía no existan.") +
+    (review.pick === "range" ? oses.map((os) => rangePicker(os, oses.length > 1)).join("") : "") + "</fieldset>";
+}
+
+function rangePicker(os, isShared) {
+  const review = state.review[os];
+  const known = knownVersion(os);
+  const input = (name, label, placeholder) => field(label, '<input type="text" inputmode="numeric" autocomplete="off" value="' +
+    esc(review[name]) + '" placeholder="' + placeholder + '"' + data({ edit: "scope-range", os, name, key: "scope-" + os + name }) + ">");
+  const presets = known ? [
+    ["Solo la " + known, known, known], ["Desde la " + known, known, ""],
+    ["Desde la " + (known + 1), known + 1, ""], ["Hasta la " + (known - 1), "", known - 1]
+  ] : [];
+  return '<div class="range">' + (isShared
+    ? '<div class="row"><strong>' + m.PLATFORMS[os].label + "</strong>" +
+      segments([["range", "Unas versiones"], ["all", "Todas"], ["none", "Ninguna"]], review.mode, "scope-mode", { os }) + "</div>"
+    : "") + (review.mode !== "range" ? "" :
+    '<div class="form">' + input("from", "Desde la versión", "Cualquiera") + input("until", "Hasta la versión (incluida)", "Sin límite") + "</div>" +
+    (known ? '<div class="row">' + presets.map(([label, from, until]) => button(label, "scope-preset", { style: "small", os, from, until })).join("") + "</div>" : "") +
+    '<p class="hint">Es el ' + esc(m.PLATFORMS[os].versionLabel) + ". " + (known
+      ? "Este panel conoce hasta la " + known + ", pero puedes poner una más alta."
+      : "Este panel no sabe cuál es el último: míralo en TestFlight.") + "</p>") + "</div>";
+}
+
+/** Lo que conviene saber de lo elegido, debajo de las opciones. */
+function outcomeNotes(changes, { scope, problem, problems }) {
+  if (problem) return problems.length ? problemList(problems) : "";
+  const isLook = changes.some((change) => ["themes", "layouts", "seasons"].includes(change.section));
+  const android = scope === "all" ? { from: 0, until: null } : scope.android;
+  const known = knownVersion("android");
+  const touched = state.layers.spans.filter((span) => reached(changes).includes(span.os));
+  const notes = [
+    scope === "all" && touched.length
+      ? "También cambia en " + touched.map(m.spanText).join(", ") + ", que " + (touched.length === 1 ? "tiene" : "tienen") + " cosas propias." : "",
+    known && android?.from > known
+      ? "La " + android.from + " es más alta que la última que conoce este panel, la " + known + ". Se publica igual y la verá quien tenga esa versión." : "",
+    isLook && android && android.from < m.APPEARANCE_VERSION
+      ? "En Android, los temas, diseños y temporadas solo hacen efecto desde la versión " + m.APPEARANCE_VERSION + "." : "",
+    scope !== "all" && changes.some((change) => change.section === "announcements")
+      ? "Cada aviso lleva además su propio rango de versiones: se ve donde coinciden los dos." : ""
+  ].filter(Boolean);
+  return note("<p>Lo verán: <strong>" + esc(m.scopeText(scope)) + "</strong>.</p>" + notes.map((text) => "<p>" + esc(text) + "</p>").join("")) +
+    (problems.length ? problemList(problems) : "");
+}
+
+function reviewFooter(outcome) {
+  return '<span class="grow hint">' + (outcome.next
+    ? isBlocked(outcome) ? "Corrige lo de arriba para poder publicar." : "Llega a los móviles en un máximo de 12 horas."
+    : esc(outcome.problem)) + "</span>" +
     button("Seguir editando", "close", { style: "ghost" }) +
-    button(state.publishing ? "Publicando…" : "Publicar", "publish", { style: "primary", disabled: errors.length > 0 || state.publishing }), { wide: true });
+    button(state.publishing ? "Publicando…" : "Publicar", "publish", { style: "primary", disabled: isBlocked(outcome) || state.publishing });
+}
+
+const noteField = (value, edit) => field("Nota para el historial (opcional)",
+  '<input type="text" maxlength="200" placeholder="Por ejemplo: tema de Navidad" value="' + esc(value) + '"' + data({ edit, key: edit }) + ">");
+
+function openReview() {
+  const changes = changesNow();
+  if (!changes.length) return closeDialog();
+  const outcome = reviewOutcome(changes);
+  keepingFocus(() => openDialog("Revisar y publicar",
+    scopePicker(reached(changes)) + '<div class="outcome" data-live="outcome">' + outcomeNotes(changes, outcome) + "</div>" +
+    changeList(changes, { undo: true }) + noteField(state.review.note, "review-note"),
+    reviewFooter(outcome), { wide: true }));
+}
+
+/** Mientras se escribe el rango, solo lo que depende de él. */
+function refreshReview() {
+  const changes = changesNow();
+  const outcome = reviewOutcome(changes);
+  $("dialog").querySelector('[data-live="outcome"]').innerHTML = outcomeNotes(changes, outcome);
+  $("dialog").querySelector("footer").innerHTML = reviewFooter(outcome);
 }
 
 async function publish() {
   if (state.publishing) return;
-  const noteText = $("publishNote")?.value ?? "";
-  const sent = m.clone(state.draft);
+  const outcome = reviewOutcome(changesNow());
+  if (isBlocked(outcome)) return;
+  const { scope, next } = outcome;
+  const where = m.scopeText(scope);
+  const text = state.review.note.trim();
+  // Lo recién publicado tiene que quedar a la vista: en las versiones generales no se vería.
+  const { view } = state;
+  const os = [view?.os, state.platform, "android", "ios"].find((key) => scope[key]);
+  const isHere = scope === "all" || (view && scope[view.os] && m.covers(scope[view.os], view.from));
   state.publishing = true;
-  openReview(noteText);
+  openReview();
   try {
-    const result = await call("POST", {
-      body: { etag: state.etag, values: m.changedValues(sent, state.published), note: noteText }
-    });
-    state.published = sent;
-    state.version = result.version;
-    state.history = null;
-    state.broken = [];
+    await send(next, scope === "all" ? text : where + (text ? ": " + text : ""), isHere ? view : { os, from: scope[os].from });
     closeDialog();
-    toast("Publicado. Llega a los móviles en un máximo de 12 horas.", "ok");
-    if (result.etag) state.etag = result.etag;
-    else await loadPublished();
+    toast(isHere || !state.view ? "Publicado. Llega a los móviles en un máximo de 12 horas."
+      : "Publicado en " + where + ". Ahora estás viendo " + m.spanText(state.view) + ".", "ok");
   } catch (error) {
-    if (error.status === 409) {
-      const before = state.published;
-      try {
-        state.draft = m.rebase(state.draft, before, await loadPublished());
-        toast("Alguien publicó mientras editabas. He juntado lo suyo con lo tuyo: revísalo y vuelve a publicar.", "error");
-      } catch (again) {
-        toast("No se pudo volver a leer: " + again.message, "error");
-      }
-    } else {
-      toast("No se pudo publicar: " + error.message, "error");
-    }
+    await explainFailure(error);
   }
   state.publishing = false;
   render();
-  if ($("dialog").open) openReview(noteText);
+  if ($("dialog").open) openReview();
+}
+
+async function explainFailure(error) {
+  if (error.status !== 409) return toast("No se pudo publicar: " + error.message, "error");
+  try {
+    await reloadKeepingDraft();
+    toast("Alguien publicó mientras tanto. Ya está aquí lo suyo junto a lo tuyo: revísalo y vuelve a publicar.", "error");
+  } catch (again) {
+    toast("No se pudo volver a leer: " + again.message, "error");
+  }
+}
+
+/**
+ * Publicar algo entero, con las versiones que ya trae cada cosa: una versión anterior, una copia o
+ * quitar un rango.
+ *
+ * @param snapshot { layers, note, lead, action, editable }. Con `editable` también se puede cargar
+ *   como borrador, y entonces al publicarlo se elige para qué versiones es.
+ */
+function openSnapshot(title, snapshot) {
+  state.snapshot = { title, ...snapshot };
+  const { layers } = snapshot;
+  const groups = m.describeLayerChanges(layers, state.layers, state.catalog);
+  if (!groups.length) return openDialog(title, empty("Es igual que lo publicado", "No hay nada que recuperar."), "");
+  const problems = m.findLayerProblems(layers, state.catalog);
+  const isBad = problems.some((problem) => problem.level === "error");
+  const canEdit = snapshot.editable &&
+    m.describeChanges(m.configAt(layers, state.view), state.published, state.catalog).length > 0;
+  keepingFocus(() => openDialog(title, (hasPending() ? note("Tienes cambios sin publicar y se perderán.", "warn") : "") +
+    (problems.length ? problemList(problems) : "") + "<p>" + esc(snapshot.lead) + "</p>" +
+    groups.map(({ span, changes }) => (span || groups.length > 1
+      ? '<h3 class="versions-title">' + esc(span ? "Solo " + m.spanText(span) : "Versiones generales") + "</h3>" : "") + changeList(changes)).join("") +
+    noteField(snapshot.note, "snapshot-note"),
+    '<span class="grow hint">' + (canEdit ? "Como borrador puedes cambiarlo y elegir para qué versiones es." : "") + "</span>" +
+    button("Cerrar", "close", { style: "ghost" }) + (canEdit ? button("Cargar como borrador", "recover") : "") +
+    button(state.publishing ? "Publicando…" : snapshot.action, "publish-snapshot", { style: "primary", disabled: isBad || state.publishing }), { wide: true }));
+}
+
+async function publishSnapshot() {
+  if (state.publishing) return;
+  const { title, ...snapshot } = state.snapshot;
+  state.publishing = true;
+  openSnapshot(title, snapshot);
+  try {
+    await send(snapshot.layers, snapshot.note.trim());
+    closeDialog();
+    toast("Publicado. Llega a los móviles en un máximo de 12 horas.", "ok");
+  } catch (error) {
+    await explainFailure(error);
+  }
+  state.publishing = false;
+  render();
+  if ($("dialog").open) openSnapshot(title, snapshot);
 }
 
 async function openVersion(number) {
-  openDialog("Versión " + number, '<p class="hint">Leyendo…</p>', "", { wide: true });
+  const title = "Versión " + number;
+  openDialog(title, '<p class="hint">Leyendo…</p>', "", { wide: true });
   try {
-    const { config } = m.readParameters((await call("GET", { query: "?version=" + encodeURIComponent(number) })).parameters);
-    const changes = m.describeChanges(config, state.published, state.catalog);
-    state.recovered = config;
-    openDialog("Versión " + number, changes.length
-      ? "<p>Si la recuperas, respecto a lo publicado ahora:</p>" + changeList(changes)
-      : empty("Es igual que lo publicado", "No hay nada que recuperar."),
-      button("Cerrar", "close", { style: "ghost" }) + (changes.length ? button("Cargar como borrador", "recover", { style: "primary" }) : ""), { wide: true });
+    const { layers } = m.readTemplate(await call("GET", { query: "?version=" + encodeURIComponent(number) }));
+    openSnapshot(title, {
+      layers,
+      note: "Recuperada la versión " + number,
+      lead: "Si la recuperas, respecto a lo publicado ahora:",
+      action: "Recuperar tal cual",
+      editable: true
+    });
   } catch (error) {
-    openDialog("Versión " + number, note("No se pudo leer: " + esc(error.message), "warn"), "");
+    openDialog(title, note("No se pudo leer: " + esc(error.message), "warn"), "");
   }
+}
+
+/** Pasa a ver otras versiones. Lo que está a medias es de las de antes: primero hay que acabarlo. */
+function showVersions(span) {
+  if (hasPending()) {
+    toast("Publica o descarta tus cambios antes de ver otras versiones.", "error");
+    return false;
+  }
+  setPublished(state.layers, span);
+  state.draft = m.clone(state.published);
+  state.openAnnouncement = -1;
+  return true;
 }
 
 function findResults(query) {
   if (!query.trim()) return [];
   const looks = (kind) => state.catalog[kind].filter((item) => matches(query, item.es, item.en, item.id))
     .map((item) => ({ label: item.es, where: SECTIONS[kind].label, icon: SECTIONS[kind].icon, section: kind, search: item.es }));
-  const announcements = ["android", "ios"].flatMap((platform) => state.draft.platforms[platform].announcements
+  const announcements = platformKeys().filter((key) => key !== "all").flatMap((platform) => state.draft.platforms[platform].announcements
     .map((entry, index) => ({ entry, index, platform }))
     .filter(({ entry }) => matches(query, entry.id, entry.title_es, entry.title_en, entry.body_es, entry.body_en))
     .map(({ entry, index }) => ({ label: entry.title_es || entry.id, where: "Aviso de " + m.PLATFORMS[platform].label, icon: "megaphone", section: "announcements", platform, index })));
@@ -900,8 +1146,32 @@ const ACTIONS = {
   go: (el) => go(el.section, el.platform),
   close: closeDialog,
   find: openFind,
-  review: () => openReview(),
+  review() {
+    state.review = newReview();
+    openReview();
+  },
   publish,
+  "scope-preset"(el) {
+    Object.assign(state.review[el.os], { mode: "range", from: el.from, until: el.until });
+    openReview();
+  },
+  "scope-mode"(el) {
+    state.review[el.os].mode = el.value;
+    openReview();
+  },
+  "publish-snapshot": publishSnapshot,
+  "open-span"(el) {
+    if (showVersions(state.layers.spans[Number(el.index)])) go("home");
+  },
+  "drop-span"(el) {
+    const span = state.layers.spans[Number(el.index)];
+    openSnapshot("Quitar lo propio de " + m.spanText(span), {
+      layers: { base: state.layers.base, spans: state.layers.spans.filter((other) => other !== span) },
+      note: "Quitado lo propio de " + m.spanText(span),
+      lead: "Esas versiones pasan a ver lo mismo que las demás:",
+      action: "Quitar y publicar"
+    });
+  },
   mode() {
     const mode = isDark() ? "light" : "dark";
     document.documentElement.dataset.mode = mode;
@@ -909,11 +1179,9 @@ const ACTIONS = {
     renderFrame();
   },
   async reload() {
-    const pending = Object.keys(m.changedValues(state.draft, state.published)).length > 0;
-    const before = state.published;
+    const pending = hasPending();
     try {
-      const latest = await loadPublished();
-      state.draft = pending ? m.rebase(state.draft, before, latest) : m.clone(latest);
+      await reloadKeepingDraft();
       toast(pending ? "Leído de Firebase. Tus cambios siguen aquí." : "Leído de Firebase.", "ok");
     } catch (error) {
       toast("No se pudo leer: " + error.message, "error");
@@ -921,7 +1189,7 @@ const ACTIONS = {
     render();
   },
   discard() {
-    const count = m.describeChanges(state.draft, state.published, state.catalog).length;
+    const count = changesNow().length;
     openDialog("¿Descartar los cambios?", "<p>Se pierde" + (count === 1 ? " 1 cambio" : "n " + count + " cambios") + " sin publicar. Lo publicado no se toca.</p>",
       button("Cancelar", "close", { style: "ghost" }) + button("Descartar", "discard-now", { style: "danger" }));
   },
@@ -932,10 +1200,9 @@ const ACTIONS = {
     render();
   },
   undo(el) {
-    m.describeChanges(state.draft, state.published, state.catalog)[Number(el.index)]?.undo(state.draft);
-    const noteText = $("publishNote")?.value;
+    changesNow()[Number(el.index)]?.undo(state.draft);
     render();
-    openReview(noteText);
+    openReview();
   },
   platform(el) {
     state.platform = el.value;
@@ -999,7 +1266,7 @@ const ACTIONS = {
     const { base = "aviso", ...values } = ANNOUNCEMENT_PRESETS[el.preset][1];
     const list = own().announcements;
     // "Actualiza" a quien ya está al día no tiene sentido: hasta la versión anterior a la actual.
-    const current = state.platform === "android" ? state.catalog.app.versionCode : null;
+    const current = knownVersion(state.platform);
     const max = el.preset === "update" && current ? String(current - 1) : "";
     list.push(m.newAnnouncement({ ...values, max, id: m.freeAnnouncementId(base, list.map((entry) => entry.id)) }));
     state.openAnnouncement = list.length - 1;
@@ -1036,14 +1303,15 @@ const ACTIONS = {
 
   "open-version": (el) => openVersion(el.version),
   recover() {
-    state.draft = state.recovered;
+    state.draft = m.clone(m.configAt(state.snapshot.layers, state.view));
     state.openAnnouncement = -1;
     go("home");
     toast("Cargada como borrador. Publícala para que la vean los usuarios.", "ok");
   },
   export() {
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([m.exportFile(state.draft)], { type: "application/json" }));
+    const layers = m.withConfig(state.layers, state.view, state.draft);
+    link.href = URL.createObjectURL(new Blob([m.exportFile(layers)], { type: "application/json" }));
     link.download = "mesgot-config-" + m.today() + ".json";
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -1051,7 +1319,7 @@ const ACTIONS = {
   import: () => $("importFile").click(),
   async "copy-raw"(el) {
     try {
-      await navigator.clipboard.writeText(m.buildValues(state.draft)[el.name]);
+      await navigator.clipboard.writeText(m.buildValues(m.withConfig(state.layers, state.view, state.draft).base)[el.name]);
       toast("Copiado.", "ok");
     } catch {
       toast("El navegador no deja copiar.", "error");
@@ -1071,6 +1339,20 @@ const ACTIONS = {
 /** Campos. Los de texto no repintan la sección: se perdería el cursor o el clic que los cierra. */
 const EDITS = {
   search(el) { state.search[el.dataset.kind] = el.value; render(); },
+  view(el) {
+    showVersions(el.value === "" ? null : state.layers.spans[Number(el.value)]);
+    render();
+  },
+  "scope-pick"(el) {
+    state.review.pick = el.value;
+    openReview();
+  },
+  "scope-range"(el) {
+    state.review[el.dataset.os][el.dataset.name] = el.value;
+    refreshReview();
+  },
+  "review-note"(el) { state.review.note = el.value; },
+  "snapshot-note"(el) { state.snapshot.note = el.value; },
   find(el) {
     state.found = findResults(el.value);
     $("found").innerHTML = state.found.map((result, index) => '<button type="button"' + data({ do: "found", index }) + ">" + icon(result.icon) +
@@ -1146,10 +1428,13 @@ function wire() {
     event.target.value = "";
     if (!file) return;
     try {
-      state.draft = m.importFile(await file.text());
-      state.openAnnouncement = -1;
-      go("home");
-      toast("Copia cargada como borrador. Revísala antes de publicar.", "ok");
+      openSnapshot("Copia: " + file.name, {
+        layers: m.importFile(await file.text()),
+        note: "Recuperada una copia",
+        lead: "Si la recuperas, respecto a lo publicado ahora:",
+        action: "Recuperar tal cual",
+        editable: true
+      });
     } catch (error) {
       toast(error.message, "error");
     }
@@ -1159,7 +1444,7 @@ function wire() {
     if (SECTIONS[section] && section !== state.section) go(section);
   });
   addEventListener("beforeunload", (event) => {
-    if (Object.keys(m.changedValues(state.draft, state.published)).length) event.preventDefault();
+    if (hasPending()) event.preventDefault();
   });
 }
 

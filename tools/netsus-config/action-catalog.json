@@ -2,8 +2,8 @@
   "generated_from": "flutter_chat_list/lib/core/config/ui_overrides.dart",
   "note": "generado por tools/netsus-config/gen-catalog.py; no editar a mano",
   "app": {
-    "versionCode": 663,
-    "versionName": "5.117"
+    "versionCode": 665,
+    "versionName": "5.118"
   },
   "actions": [
     {
