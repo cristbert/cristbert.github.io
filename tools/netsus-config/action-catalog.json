@@ -2,8 +2,8 @@
   "generated_from": "flutter_chat_list/lib/core/config/ui_overrides.dart",
   "note": "generado por tools/netsus-config/gen-catalog.py; no editar a mano",
   "app": {
-    "versionCode": 661,
-    "versionName": "5.115 "
+    "versionCode": 663,
+    "versionName": "5.117"
   },
   "actions": [
     {
@@ -19,67 +19,67 @@
     {
       "id": "chat.header.menu",
       "group": "Cabecera del chat",
-      "label": "Menu de tres puntos"
+      "label": "Menú de tres puntos"
     },
     {
       "id": "chat.menu.profile",
-      "group": "Menú desplegable del chat",
+      "group": "Menú del chat",
       "label": "Ver perfil"
     },
     {
       "id": "chat.menu.search",
-      "group": "Menú desplegable del chat",
+      "group": "Menú del chat",
       "label": "Buscar en el chat"
     },
     {
       "id": "chat.menu.sync",
-      "group": "Menú desplegable del chat",
+      "group": "Menú del chat",
       "label": "Sincronizar"
     },
     {
       "id": "chat.menu.netsusPro",
-      "group": "Menú desplegable del chat",
+      "group": "Menú del chat",
       "label": "Netsus Pro"
     },
     {
       "id": "chat.menu.newConversation",
-      "group": "Menú desplegable del chat",
-      "label": "Nueva conversacion"
+      "group": "Menú del chat",
+      "label": "Nueva conversación"
     },
     {
       "id": "chat.menu.conversationHistory",
-      "group": "Menú desplegable del chat",
+      "group": "Menú del chat",
       "label": "Historial de conversaciones"
     },
     {
       "id": "chat.menu.scheduledMessages",
-      "group": "Menú desplegable del chat",
+      "group": "Menú del chat",
       "label": "Mensajes programados"
     },
     {
       "id": "chat.menu.games",
-      "group": "Menú desplegable del chat",
+      "group": "Menú del chat",
       "label": "Juegos"
     },
     {
       "id": "call.hd",
       "group": "Pantalla de llamada",
-      "label": "Boton HD"
+      "label": "Botón HD"
     },
     {
       "id": "call.hd.tooltip",
       "group": "Pantalla de llamada",
-      "label": "Tooltip del HD"
+      "label": "Ayuda del botón HD"
     },
     {
       "id": "call.video",
       "group": "Pantalla de llamada",
-      "label": "Activar video"
+      "label": "Activar vídeo"
     },
     {
       "id": "call.switchCamera",
       "group": "Pantalla de llamada",
-      "label": "Cambiar de camara"
+      "label": "Cambiar de cámara"
     },
     {
       "id": "call.hangup",
@@ -89,37 +89,37 @@
     {
       "id": "chatlist.compose",
       "group": "Lista de chats",
-      "label": "Lapiz de nuevo chat"
+      "label": "Lápiz de chat nuevo"
     },
     {
       "id": "chatlist.filter.all",
-      "group": "Filtros de la lista de chats",
-      "label": "Etiqueta Todos"
+      "group": "Filtros de la lista",
+      "label": "Filtro Todos"
     },
     {
       "id": "chatlist.filter.unread",
-      "group": "Filtros de la lista de chats",
-      "label": "Etiqueta No leidos"
+      "group": "Filtros de la lista",
+      "label": "Filtro No leídos"
     },
     {
       "id": "chatlist.filter.groups",
-      "group": "Filtros de la lista de chats",
-      "label": "Etiqueta Grupos"
+      "group": "Filtros de la lista",
+      "label": "Filtro Grupos"
     },
     {
       "id": "chatlist.filter.archived",
-      "group": "Filtros de la lista de chats",
-      "label": "Etiqueta Archivados"
+      "group": "Filtros de la lista",
+      "label": "Filtro Archivados"
     },
     {
       "id": "shell.tab.posts",
       "group": "Barra inferior",
-      "label": "Pestana Publicaciones (barra inferior)"
+      "label": "Pestaña Publicaciones"
     },
     {
       "id": "shell.tab.profile",
       "group": "Barra inferior",
-      "label": "Pestana Perfil (barra inferior)"
+      "label": "Pestaña Perfil"
     },
     {
       "id": "newchat.createGroup",
@@ -134,7 +134,7 @@
     {
       "id": "newchat.addByQr",
       "group": "Crear chat / grupo",
-      "label": "Anadir por QR"
+      "label": "Añadir por QR"
     },
     {
       "id": "creategroup.search",
@@ -178,62 +178,62 @@
     },
     {
       "id": "settings.account",
-      "group": "Ajustes (hub de perfil y pantallas de settings)",
+      "group": "Ajustes",
       "label": "Mi perfil"
     },
     {
       "id": "settings.requests",
-      "group": "Ajustes (hub de perfil y pantallas de settings)",
+      "group": "Ajustes",
       "label": "Solicitudes"
     },
     {
       "id": "settings.security",
-      "group": "Ajustes (hub de perfil y pantallas de settings)",
+      "group": "Ajustes",
       "label": "Seguridad"
     },
     {
       "id": "settings.privacy",
-      "group": "Ajustes (hub de perfil y pantallas de settings)",
+      "group": "Ajustes",
       "label": "Privacidad"
     },
     {
       "id": "settings.chats",
-      "group": "Ajustes (hub de perfil y pantallas de settings)",
+      "group": "Ajustes",
       "label": "Chats"
     },
     {
       "id": "settings.notifications",
-      "group": "Ajustes (hub de perfil y pantallas de settings)",
+      "group": "Ajustes",
       "label": "Notificaciones"
     },
     {
       "id": "settings.language",
-      "group": "Ajustes (hub de perfil y pantallas de settings)",
+      "group": "Ajustes",
       "label": "Idioma"
     },
     {
       "id": "settings.themes",
-      "group": "Ajustes (hub de perfil y pantallas de settings)",
+      "group": "Ajustes",
       "label": "Temas"
     },
     {
       "id": "settings.backup",
-      "group": "Ajustes (hub de perfil y pantallas de settings)",
+      "group": "Ajustes",
       "label": "Copia de seguridad"
     },
     {
       "id": "settings.storage",
-      "group": "Ajustes (hub de perfil y pantallas de settings)",
+      "group": "Ajustes",
       "label": "Almacenamiento"
     },
     {
       "id": "settings.advanced",
-      "group": "Ajustes (hub de perfil y pantallas de settings)",
+      "group": "Ajustes",
       "label": "Opciones avanzadas"
     },
     {
       "id": "settings.netsusPro",
-      "group": "Ajustes (hub de perfil y pantallas de settings)",
+      "group": "Ajustes",
       "label": "Netsus Pro"
     }
   ]

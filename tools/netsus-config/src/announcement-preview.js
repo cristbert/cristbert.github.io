@@ -13,11 +13,11 @@
 
   /** Espejo de _Palette.of() en announcement_host.dart. */
   const THEMES = {
-    info: { accent: "#2B82D9", icon: "info", label: "Informacion" },
+    info: { accent: "#2B82D9", icon: "info", label: "Información" },
     success: { accent: "#1B7A55", icon: "check", label: "Todo bien" },
-    warning: { accent: "#F59E0B", icon: "warning", label: "Atencion" },
+    warning: { accent: "#F59E0B", icon: "warning", label: "Atención" },
     danger: { accent: "#F85149", icon: "error", label: "Problema" },
-    netsus: { accent: "#7FE6C2", icon: "sparkle", label: "Netsus" }
+    netsus: { accent: "#7FE6C2", icon: "sparkle", label: "Mesgot" }
   };
 
   /** Espejo de los textos por defecto de _ActionButton. */

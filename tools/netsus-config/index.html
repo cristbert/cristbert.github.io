@@ -3,141 +3,61 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Netsus · Configuración remota</title>
-  <meta name="theme-color" content="#111722">
+  <title>Mesgot · Panel de control</title>
   <meta name="robots" content="noindex">
-  <link rel="stylesheet" href="styles.css?v=5">
-  <link rel="stylesheet" href="panel.css?v=3">
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="panel.css?v=4">
+  <script>
+    // Antes de pintar, para que no parpadee.
+    try {
+      const mode = localStorage.getItem("netsus-config-mode");
+      if (mode) document.documentElement.dataset.mode = mode;
+    } catch {}
+  </script>
 </head>
 <body>
-  <header class="app-header">
-    <div>
-      <p class="eyebrow">Netsus · Admin</p>
-      <h1>Configuración remota</h1>
-    </div>
-    <div class="header-actions">
-      <span class="auth-chip" id="authChip"></span>
-      <button class="secondary-button" id="reloadButton" type="button" hidden>Recargar</button>
-    </div>
-  </header>
-
-  <main class="admin-shell">
-    <div id="gate" class="detail-card gate-card">
-      <h2>Verificando acceso…</h2>
-      <p class="detail-note">Comprobando tu sesión y permisos de administrador.</p>
-    </div>
-
-    <div id="content" hidden>
-      <!-- Aviso permanente: el alcance real de esta herramienta -->
-      <div class="detail-card panel-warning">
-        <p><strong>Ocultar un botón no cierra la función.</strong> La ruta sigue existiendo en la
-        app y un cliente modificado puede invocarla. Para lo que deba estar realmente cerrado, el
-        corte va en la RPC o en la policy RLS.</p>
-        <p class="detail-note">En release los dispositivos consultan la configuración como máximo
-        cada 12 h, así que un cambio publicado tarda en llegar a todo el mundo. Vale igual para
-        Android y para iOS.</p>
-      </div>
-
-      <section class="detail-card" id="statusCard">
-        <div class="panel-status-row">
-          <div>
-            <h2>Estado actual</h2>
-            <p class="detail-note" id="statusText">Cargando…</p>
-          </div>
-          <div class="panel-status-actions">
-            <button class="secondary-button" id="rollbackButton" type="button" disabled>
-              Volver a la versión anterior
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <!-- Plataforma: cada pestaña edita su propio juego de parámetros -->
-      <section class="detail-card panel-platform">
-        <h2>Plataforma</h2>
-        <div class="panel-tabs" id="platformTabs" role="tablist"></div>
-        <p class="detail-note" id="platformNote"></p>
-        <p class="detail-note">Las pestañas «Solo Android» / «Solo iOS», las pestañas de la barra
-        inferior, las etiquetas de la lista y el interruptor del feed solo funcionan en builds
-        publicadas a partir del 2026-11 (Android &gt; 659; iOS con Firebase). Las versiones ya
-        instaladas solo leen lo de «Todas».</p>
-      </section>
-
-      <!-- Flag global, que no es un override de UI -->
-      <section class="detail-card">
-        <h2>Interruptores generales</h2>
-        <label class="panel-flag">
-          <input type="checkbox" id="postsFeedDisabled">
-          <span>
-            <strong>Apagar el feed de publicaciones</strong>
-            <em class="detail-note">Quita la pestaña Publicaciones de la barra inferior.
-              <code id="postsFeedNote">posts_feed_disabled</code></em>
-          </span>
-        </label>
-        <label class="panel-ann-field panel-store-url">
-          <span>Enlace de la App Store (botón «Actualizar» de los avisos en iOS)</span>
-          <input type="text" id="iosStoreUrl" placeholder="https://apps.apple.com/app/id0000000000">
-          <em class="detail-note">Vacío = en iOS ese botón abre la búsqueda de Mesgot en la App
-            Store. Común a las tres pestañas. <code>ios_app_store_url</code></em>
-        </label>
-      </section>
-
-      <!-- Carteles y avisos -->
-      <section class="detail-card" id="announcementCard">
-        <div class="panel-status-row">
-          <div>
-            <h2>Carteles y avisos</h2>
-            <p class="detail-note">
-              Cada aviso aparece UNA vez: cuando el usuario lo cierra, ese mismo aviso no vuelve a
-              salirle. Para volver a ensenar uno ya visto, cambiale el id.
-            </p>
-          </div>
-          <div class="panel-status-actions">
-            <button class="secondary-button" id="addAnnouncementButton" type="button">
-              Nuevo aviso
-            </button>
-          </div>
-        </div>
-        <div id="announcementList" class="panel-ann-list"></div>
-        <p class="detail-note" id="announcementEmpty">No hay ningun aviso configurado.</p>
-      </section>
-
-      <section id="obsoleteCard" class="detail-card panel-obsolete" hidden>
-        <h2>Ids que ya no existen en la app</h2>
-        <p class="detail-note">
-          Están configurados en Firebase pero no aparecen en el APK actual. No hacen nada; se
-          pueden limpiar. No se borran solos a propósito.
-        </p>
-        <ul id="obsoleteList" class="panel-obsolete-list"></ul>
-        <button class="secondary-button" id="cleanObsoleteButton" type="button">
-          Quitar estos ids
-        </button>
-      </section>
-
-      <div id="groups"></div>
-
-      <section class="detail-card">
-        <h2>JSON que se va a publicar</h2>
-        <p class="detail-note">Vista previa de <code id="previewName">ui_overrides</code>. Solo
-        viajan las excepciones: lo que no aparece se comporta como en la app tal cual está.</p>
-        <pre class="panel-preview" id="preview">{}</pre>
-        <div id="announcementPreviewBlock">
-          <h2 style="margin-top:18px">Avisos</h2>
-          <p class="detail-note">Vista previa de <code id="announcementPreviewName">announcements</code>.</p>
-          <pre class="panel-preview" id="announcementJson">[]</pre>
-        </div>
-      </section>
-
-      <div class="panel-publish-bar">
-        <p class="detail-note" id="publishMessage"></p>
-        <button class="primary-button" id="publishButton" type="button">Publicar cambios</button>
-      </div>
+  <main class="gate" id="gate">
+    <div class="gate-card">
+      <h1>Verificando acceso…</h1>
+      <p>Comprobando tu sesión y tus permisos de administrador.</p>
     </div>
   </main>
 
+  <div class="app" id="app" hidden>
+    <aside class="side">
+      <div class="brand">
+        <svg viewBox="24 30 60 50" aria-hidden="true">
+          <defs>
+            <linearGradient id="a" x1="38" y1="46" x2="35" y2="68" gradientUnits="userSpaceOnUse"><stop stop-color="#1257E8"/><stop offset=".75" stop-color="#16AEFF"/></linearGradient>
+            <linearGradient id="b" x1="70" y1="46" x2="73" y2="68" gradientUnits="userSpaceOnUse"><stop stop-color="#B02BD6"/><stop offset=".75" stop-color="#F758D0"/></linearGradient>
+            <linearGradient id="c" x1="55.5" y1="61" x2="66" y2="45" gradientUnits="userSpaceOnUse"><stop stop-color="#5A35E0"/><stop offset=".7" stop-color="#8C62FF"/></linearGradient>
+            <linearGradient id="d" x1="40" y1="40" x2="54" y2="64" gradientUnits="userSpaceOnUse"><stop stop-color="#3E74FF"/><stop offset="1" stop-color="#4A5CFF"/></linearGradient>
+          </defs>
+          <g fill="none" stroke-width="12.5" stroke-linecap="round">
+            <path d="M34.5 68.5 39.5 41" stroke="url(#a)"/><path d="M68.5 41 73.5 68.5" stroke="url(#b)"/>
+            <path d="M54 63.5 68.5 41" stroke="url(#c)"/><path d="M39.5 41 54 63.5" stroke="url(#d)"/>
+          </g>
+        </svg>
+        <div><strong>Mesgot</strong><span>Panel de control</span></div>
+      </div>
+      <nav id="nav" aria-label="Secciones"></nav>
+      <div class="side-foot" id="sideFoot"></div>
+    </aside>
+
+    <div class="page">
+      <header class="top" id="top"></header>
+      <main class="view" id="view" tabindex="-1"></main>
+      <div class="savebar" id="savebar" hidden></div>
+    </div>
+  </div>
+
+  <dialog id="dialog"></dialog>
+  <div class="toasts" id="toasts" popover="manual" role="status" aria-live="polite"></div>
+  <input type="file" id="importFile" accept="application/json,.json" hidden>
+
   <script src="vendor/supabase/supabase.min.js"></script>
   <script src="src/supabase-client.js?v=1"></script>
-  <script src="src/announcement-preview.js?v=1"></script>
-  <script src="src/panel.js?v=3" defer></script>
+  <script src="src/announcement-preview.js?v=2"></script>
+  <script type="module" src="src/panel.js?v=4"></script>
 </body>
 </html>

@@ -1,0 +1,329 @@
+{
+  "note": "generado por flutter_chat_list/test/panel_catalog_test.dart",
+  "groups": [
+    {
+      "id": "colors",
+      "es": "Colores",
+      "en": "Colors"
+    },
+    {
+      "id": "classic",
+      "es": "Clásicos",
+      "en": "Classics"
+    },
+    {
+      "id": "christmas",
+      "es": "Navidad",
+      "en": "Christmas"
+    },
+    {
+      "id": "autumn",
+      "es": "Otoño",
+      "en": "Autumn"
+    },
+    {
+      "id": "spring",
+      "es": "Primavera",
+      "en": "Spring"
+    }
+  ],
+  "themes": [
+    {
+      "id": "default",
+      "es": "Cielo",
+      "en": "Sky",
+      "group": "colors",
+      "free": true,
+      "followsSystem": true,
+      "dark": false
+    },
+    {
+      "id": "jade",
+      "es": "Jade",
+      "en": "Jade",
+      "group": "colors",
+      "free": true,
+      "followsSystem": true,
+      "dark": false
+    },
+    {
+      "id": "iris",
+      "es": "Iris",
+      "en": "Iris",
+      "group": "colors",
+      "free": true,
+      "followsSystem": true,
+      "dark": false
+    },
+    {
+      "id": "coral",
+      "es": "Coral",
+      "en": "Coral",
+      "group": "colors",
+      "free": true,
+      "followsSystem": true,
+      "dark": false
+    },
+    {
+      "id": "sleek_midnight",
+      "es": "Sleek Midnight",
+      "en": "Sleek Midnight",
+      "group": "classic",
+      "free": true,
+      "followsSystem": false,
+      "dark": true
+    },
+    {
+      "id": "emerald_aurora",
+      "es": "Aurora Esmeralda",
+      "en": "Emerald Aurora",
+      "group": "classic",
+      "free": false,
+      "followsSystem": false,
+      "dark": true
+    },
+    {
+      "id": "cosmic_orchid",
+      "es": "Orquídea Cósmica",
+      "en": "Cosmic Orchid",
+      "group": "classic",
+      "free": false,
+      "followsSystem": false,
+      "dark": true
+    },
+    {
+      "id": "amber_sunset",
+      "es": "Atardecer de Ámbar",
+      "en": "Amber Sunset",
+      "group": "classic",
+      "free": false,
+      "followsSystem": false,
+      "dark": true
+    },
+    {
+      "id": "midnight_ocean",
+      "es": "Océano de Medianoche",
+      "en": "Midnight Ocean",
+      "group": "classic",
+      "free": false,
+      "followsSystem": false,
+      "dark": true
+    },
+    {
+      "id": "nordic_frost",
+      "es": "Escarcha Nórdica",
+      "en": "Nordic Frost",
+      "group": "classic",
+      "free": false,
+      "followsSystem": false,
+      "dark": true
+    },
+    {
+      "id": "rosewood_bloom",
+      "es": "Florecer Carmesí",
+      "en": "Rosewood Bloom",
+      "group": "classic",
+      "free": false,
+      "followsSystem": false,
+      "dark": true
+    },
+    {
+      "id": "sweet_sakura",
+      "es": "Cerezo Dulce (Rosado)",
+      "en": "Sweet Sakura (Pink)",
+      "group": "classic",
+      "free": false,
+      "followsSystem": false,
+      "dark": false
+    },
+    {
+      "id": "apricot_breeze",
+      "es": "Brisa de Albaricoque (Naranja)",
+      "en": "Apricot Breeze (Orange)",
+      "group": "classic",
+      "free": false,
+      "followsSystem": false,
+      "dark": false
+    },
+    {
+      "id": "fresh_mint",
+      "es": "Menta Fresca (Verde Claro)",
+      "en": "Fresh Mint (Light Green)",
+      "group": "classic",
+      "free": false,
+      "followsSystem": false,
+      "dark": false
+    },
+    {
+      "id": "soft_lavender",
+      "es": "Lavanda Suave (Morado Claro)",
+      "en": "Soft Lavender (Light Purple)",
+      "group": "classic",
+      "free": false,
+      "followsSystem": false,
+      "dark": false
+    },
+    {
+      "id": "frutiger_aero",
+      "es": "Frutiger Aero",
+      "en": "Frutiger Aero",
+      "group": "classic",
+      "free": false,
+      "followsSystem": false,
+      "dark": false
+    },
+    {
+      "id": "christmas_eve",
+      "es": "Nochebuena",
+      "en": "Christmas Eve",
+      "group": "christmas",
+      "free": false,
+      "followsSystem": false,
+      "dark": true
+    },
+    {
+      "id": "christmas_lights",
+      "es": "Luces de Navidad",
+      "en": "Christmas Lights",
+      "group": "christmas",
+      "free": false,
+      "followsSystem": false,
+      "dark": true
+    },
+    {
+      "id": "candy_cane",
+      "es": "Bastón de Caramelo",
+      "en": "Candy Cane",
+      "group": "christmas",
+      "free": false,
+      "followsSystem": false,
+      "dark": false
+    },
+    {
+      "id": "autumn_leaves",
+      "es": "Hojas de Otoño",
+      "en": "Autumn Leaves",
+      "group": "autumn",
+      "free": false,
+      "followsSystem": false,
+      "dark": true
+    },
+    {
+      "id": "golden_forest",
+      "es": "Bosque Dorado",
+      "en": "Golden Forest",
+      "group": "autumn",
+      "free": false,
+      "followsSystem": false,
+      "dark": false
+    },
+    {
+      "id": "harvest_moon",
+      "es": "Luna de Cosecha",
+      "en": "Harvest Moon",
+      "group": "autumn",
+      "free": false,
+      "followsSystem": false,
+      "dark": true
+    },
+    {
+      "id": "spring_meadow",
+      "es": "Pradera en Flor",
+      "en": "Blooming Meadow",
+      "group": "spring",
+      "free": false,
+      "followsSystem": false,
+      "dark": false
+    },
+    {
+      "id": "almond_blossom",
+      "es": "Almendro en Flor",
+      "en": "Almond Blossom",
+      "group": "spring",
+      "free": false,
+      "followsSystem": false,
+      "dark": false
+    },
+    {
+      "id": "april_rainbow",
+      "es": "Arcoíris de Abril",
+      "en": "April Rainbow",
+      "group": "spring",
+      "free": false,
+      "followsSystem": false,
+      "dark": false
+    }
+  ],
+  "layouts": [
+    {
+      "id": "ordered",
+      "es": "Ordenado",
+      "en": "Tidy"
+    },
+    {
+      "id": "classic",
+      "es": "Clásico",
+      "en": "Classic"
+    },
+    {
+      "id": "compact",
+      "es": "Compacto",
+      "en": "Compact"
+    },
+    {
+      "id": "cover",
+      "es": "Portada",
+      "en": "Cover"
+    },
+    {
+      "id": "panel",
+      "es": "Panel",
+      "en": "Panel"
+    },
+    {
+      "id": "minimal",
+      "es": "Minimalista",
+      "en": "Minimal"
+    },
+    {
+      "id": "thread",
+      "es": "Hilo",
+      "en": "Thread"
+    },
+    {
+      "id": "speech",
+      "es": "Bocadillos",
+      "en": "Speech"
+    },
+    {
+      "id": "left_handed",
+      "es": "Mano izquierda",
+      "en": "Left-handed"
+    },
+    {
+      "id": "tickets",
+      "es": "Entradas",
+      "en": "Tickets"
+    },
+    {
+      "id": "spotlight",
+      "es": "Destacado",
+      "en": "Spotlight"
+    },
+    {
+      "id": "portraits",
+      "es": "Retratos",
+      "en": "Portraits"
+    },
+    {
+      "id": "grid",
+      "es": "Cuadrícula",
+      "en": "Grid"
+    },
+    {
+      "id": "bands",
+      "es": "Franjas",
+      "en": "Bands"
+    }
+  ]
+}
